@@ -27,7 +27,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public final class ArtCache {
-	private static final int MAX_ENTRIES = 24;
+	private static final int MAX_ENTRIES = 48;
 	private static final ExecutorService EXECUTOR = Executors.newFixedThreadPool(2, r -> {
 		Thread thread = new Thread(r, "WavePlayer artwork");
 		thread.setDaemon(true);

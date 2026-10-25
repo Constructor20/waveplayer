@@ -6,9 +6,44 @@ import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.resources.Identifier;
 import net.minecraft.util.ARGB;
 import net.minecraft.util.Mth;
+import net.minecraft.util.Util;
 
 public final class Draw {
 	private Draw() {
+	}
+
+	public static void albumBackground(GuiGraphicsExtractor g, Palette palette, int width, int height,
+									   boolean animate, boolean reducedMotion) {
+		long millis = Util.getMillis();
+		boolean moving = animate && !reducedMotion;
+		float drift = moving ? 1f : 0f;
+		float pulse = moving ? 0.5f + 0.5f * Mth.sin(millis / 8_500f) : 0.5f;
+		int top = Palette.mix(Palette.shade(palette.deep(), 0.72f), palette.accent(), 0.10f + pulse * 0.07f);
+		int bottom = Palette.mix(0xFF07070A, palette.deep(), 0.28f);
+		g.fillGradient(0, 0, width, height, top, bottom);
+		g.fillGradient(0, 0, width, (int) (height * 0.55f), Palette.alpha(palette.dominant(), 0.10f), 0x00000000);
+
+		int accentX = (int) (width * 0.73f + Math.sin(millis / 9_500f) * 120 * drift);
+		int accentY = (int) (height * 0.22f + Math.cos(millis / 12_500f) * 76 * drift);
+		Draw.circle(g, accentX, accentY, (int) (height * (0.44f + pulse * 0.025f)),
+				Palette.alpha(palette.accent(), 0.07f));
+
+		int warmX = (int) (width * 0.12f + Math.cos(millis / 14_000f) * 96 * drift);
+		int warmY = (int) (height * 0.8f + Math.sin(millis / 10_500f) * 68 * drift);
+		Draw.circle(g, warmX, warmY, (int) (height * 0.38f), Palette.alpha(palette.dominant(), 0.075f));
+
+		int softX = (int) (width * 0.48f + Math.sin(millis / 17_000f) * 150 * drift);
+		int softY = (int) (height * 0.5f + Math.cos(millis / 15_500f) * 90 * drift);
+		Draw.circle(g, softX, softY, (int) (height * 0.30f), Palette.alpha(palette.soft(), 0.09f));
+
+		int lightX = (int) (width * 0.86f + Math.cos(millis / 11_000f) * 70 * drift);
+		int lightY = (int) (height * 0.66f + Math.sin(millis / 13_500f) * 55 * drift);
+		Draw.circle(g, lightX, lightY, (int) (height * 0.17f),
+				Palette.alpha(Palette.lighten(palette.accent(), 0.28f), 0.045f));
+
+		g.fillGradient(0, 0, width, 70, 0x78000000, 0x00000000);
+		g.fillGradient(0, height - 90, width, height, 0x00000000, 0xA8000000);
+		g.fill(0, 0, width, 1, 0x22FFFFFF);
 	}
 
 	public static void roundedRect(GuiGraphicsExtractor g, int x, int y, int width, int height, int radius, int color) {
@@ -185,6 +220,26 @@ public final class Draw {
 	public static void close(GuiGraphicsExtractor g, int x, int y, int size, int color) {
 		line(g, x + size * 0.28f, y + size * 0.28f, x + size * 0.72f, y + size * 0.72f, 1.8f, color);
 		line(g, x + size * 0.72f, y + size * 0.28f, x + size * 0.28f, y + size * 0.72f, 1.8f, color);
+	}
+
+	public static void back(GuiGraphicsExtractor g, int x, int y, int size, int color) {
+		line(g, x + size * 0.64f, y + size * 0.24f, x + size * 0.36f, y + size * 0.5f, 2f, color);
+		line(g, x + size * 0.36f, y + size * 0.5f, x + size * 0.64f, y + size * 0.76f, 2f, color);
+	}
+
+	public static void search(GuiGraphicsExtractor g, int x, int y, int size, int color) {
+		int cx = x + size / 2 - 1;
+		int cy = y + size / 2 - 1;
+		int radius = Math.max(3, size / 3);
+		ring(g, cx, cy, radius, Math.max(2, size / 8), color);
+		line(g, cx + radius * 0.7f, cy + radius * 0.7f, x + size, y + size, 2f, color);
+	}
+
+	public static void plus(GuiGraphicsExtractor g, int x, int y, int size, int color) {
+		int midX = x + size / 2;
+		int midY = y + size / 2;
+		line(g, midX, y + size * 0.22f, midX, y + size * 0.78f, 1.7f, color);
+		line(g, x + size * 0.22f, midY, x + size * 0.78f, midY, 1.7f, color);
 	}
 
 	public static void chevron(GuiGraphicsExtractor g, int x, int y, int size, int color, boolean down) {

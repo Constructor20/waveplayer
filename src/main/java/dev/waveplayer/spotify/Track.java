@@ -78,7 +78,7 @@ public record Track(
 		return episode ? "EPISODE" : "TRACK";
 	}
 
-	private static String imageUrl(JsonElement imagesElement) {
+	static String imageUrl(JsonElement imagesElement) {
 		if (imagesElement == null || !imagesElement.isJsonArray()) return "";
 		JsonArray images = imagesElement.getAsJsonArray();
 		String best = "";

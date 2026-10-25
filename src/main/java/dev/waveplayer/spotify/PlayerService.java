@@ -17,6 +17,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 public final class PlayerService {
 	private final WaveConfig config;
@@ -39,9 +40,18 @@ public final class PlayerService {
 	private volatile String message = "";
 	private volatile Playback playback = Playback.EMPTY;
 	private volatile List<Track> queue = List.of();
+	private volatile boolean queueDirty;
 	private volatile boolean pollInFlight;
 	private volatile long nextPollAt;
 	private volatile long lastQueuePoll;
+	private volatile SearchResults searchResults = SearchResults.EMPTY;
+	private volatile String searchQuery = "";
+	private volatile String searchMessage = "";
+	private volatile boolean searchLoading;
+	private final AtomicInteger searchVersion = new AtomicInteger();
+	private volatile List<Device> devices = List.of();
+	private volatile boolean devicesLoading;
+	private volatile String devicesMessage = "";
 	private volatile String savedUri = "";
 	private volatile boolean savedValue;
 	private volatile int lastVolume = 50;
@@ -108,7 +118,8 @@ public final class PlayerService {
 			message = "";
 			pollCount++;
 			nextPollAt = Util.getMillis() + 2_000L;
-			if (pollCount % 3 == 0 && Util.getMillis() - lastQueuePoll > 4_000L) {
+			if ((queueDirty || pollCount % 3 == 0) && Util.getMillis() - lastQueuePoll > 4_000L) {
+				queueDirty = false;
 				loadQueue();
 			}
 			if (config.accountName.isBlank()) loadAccount();
@@ -248,6 +259,14 @@ public final class PlayerService {
 		queue = List.of();
 		state = State.DISCONNECTED;
 		message = "";
+		searchVersion.incrementAndGet();
+		searchResults = SearchResults.EMPTY;
+		searchQuery = "";
+		searchMessage = "";
+		searchLoading = false;
+		devices = List.of();
+		devicesMessage = "";
+		devicesLoading = false;
 	}
 
 	public void cancelLogin() {
@@ -262,6 +281,149 @@ public final class PlayerService {
 
 	private void action(Runnable action) {
 		actions.execute(action);
+	}
+
+	public void search(String query) {
+		String q = query == null ? "" : query.trim().replaceAll("\\s+", " ");
+		int version = searchVersion.incrementAndGet();
+		searchQuery = q;
+		searchMessage = "";
+		if (q.isBlank()) {
+			searchResults = SearchResults.EMPTY;
+			searchLoading = false;
+			return;
+		}
+		if (!api.isAuthenticated()) {
+			searchResults = new SearchResults(q, List.of());
+			searchMessage = "Connect Spotify to search.";
+			searchLoading = false;
+			return;
+		}
+		searchLoading = true;
+		searchResults = new SearchResults(q, List.of());
+		action(() -> {
+			try {
+				JsonObject json = api.get("/search?q=" + SpotifyApi.enc(q)
+						+ "&type=track,album,artist,playlist&limit=8");
+				SearchResults results = SearchResults.fromJson(q, json);
+				if (version != searchVersion.get()) return;
+				searchResults = results;
+				searchMessage = results.isEmpty() ? "No results for \"" + q + "\"." : "";
+				searchLoading = false;
+			} catch (Exception e) {
+				if (version != searchVersion.get()) return;
+				searchResults = new SearchResults(q, List.of());
+				searchMessage = friendly(e);
+				searchLoading = false;
+			}
+		});
+	}
+
+	public void clearSearch() {
+		searchVersion.incrementAndGet();
+		searchResults = SearchResults.EMPTY;
+		searchQuery = "";
+		searchMessage = "";
+		searchLoading = false;
+	}
+
+	public void playUri(String uri, boolean context) {
+		if (uri == null || uri.isBlank()) return;
+		action(() -> {
+			try {
+				JsonObject body = new JsonObject();
+				if (context) {
+					body.addProperty("context_uri", uri);
+				} else {
+					JsonArray uris = new JsonArray();
+					uris.add(uri);
+					body.add("uris", uris);
+				}
+				api.put("/me/player/play", body.toString());
+				message = "";
+			} catch (Exception e) {
+				message = friendly(e);
+			}
+			refreshSoon(400);
+		});
+	}
+
+	public void addToQueue(String uri) {
+		if (uri == null || uri.isBlank()) return;
+		action(() -> {
+			try {
+				api.post("/me/player/queue?uri=" + SpotifyApi.enc(uri), null);
+				message = "Added to queue.";
+				queueDirty = true;
+				lastQueuePoll = 0L;
+				refreshSoon(300);
+			} catch (Exception e) {
+				message = friendly(e);
+			}
+		});
+	}
+
+	public void loadDevices() {
+		if (devicesLoading) return;
+		if (!api.isAuthenticated()) {
+			devices = List.of();
+			devicesMessage = "Connect Spotify to choose a device.";
+			return;
+		}
+		devicesLoading = true;
+		devicesMessage = "";
+		action(() -> {
+			try {
+				JsonObject json = api.get("/me/player/devices");
+				List<Device> found = new ArrayList<>();
+				JsonElement devicesElement = json == null ? null : json.get("devices");
+				if (devicesElement != null && devicesElement.isJsonArray()) {
+					for (JsonElement element : devicesElement.getAsJsonArray()) {
+						if (!element.isJsonObject()) continue;
+						JsonObject device = element.getAsJsonObject();
+						String id = string(device, "id");
+						if (id.isBlank()) continue;
+						String name = string(device, "name");
+						String type = string(device, "type");
+						boolean active = device.has("is_active") && device.get("is_active").isJsonPrimitive()
+								&& device.get("is_active").getAsBoolean();
+						int volume = device.has("volume_percent") && device.get("volume_percent").isJsonPrimitive()
+								? device.get("volume_percent").getAsInt() : 0;
+						found.add(new Device(id, name.isBlank() ? "Spotify device" : name, type, active, volume));
+					}
+				}
+				devices = List.copyOf(found);
+				devicesMessage = found.isEmpty()
+						? "No Spotify device found. Open Spotify on your phone or computer." : "";
+			} catch (Exception e) {
+				devicesMessage = friendly(e);
+			} finally {
+				devicesLoading = false;
+			}
+		});
+	}
+
+	public void selectDevice(Device device) {
+		if (device == null || device.id() == null || device.id().isBlank()) return;
+		action(() -> {
+			try {
+				JsonObject body = new JsonObject();
+				JsonArray ids = new JsonArray();
+				ids.add(device.id());
+				body.add("device_ids", ids);
+				body.addProperty("play", playback.playing());
+				api.put("/me/player", body.toString());
+				message = playback.playing() ? "Playback moved to " + device.name() : "Connected to " + device.name();
+				refreshSoon(350);
+			} catch (Exception e) {
+				message = friendly(e);
+			}
+		});
+	}
+
+	private static String string(JsonObject json, String key) {
+		JsonElement element = json.get(key);
+		return element != null && element.isJsonPrimitive() ? element.getAsString() : "";
 	}
 
 	public void togglePlayPause() {
@@ -422,6 +584,34 @@ public final class PlayerService {
 
 	public List<Track> queue() {
 		return queue;
+	}
+
+	public SearchResults searchResults() {
+		return searchResults;
+	}
+
+	public String searchQuery() {
+		return searchQuery;
+	}
+
+	public String searchMessage() {
+		return searchMessage;
+	}
+
+	public boolean searchLoading() {
+		return searchLoading;
+	}
+
+	public List<Device> devices() {
+		return devices;
+	}
+
+	public boolean devicesLoading() {
+		return devicesLoading;
+	}
+
+	public String devicesMessage() {
+		return devicesMessage;
 	}
 
 	public LyricsService lyrics() {

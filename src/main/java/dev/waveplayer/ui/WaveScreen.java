@@ -77,7 +77,8 @@ public final class WaveScreen extends Screen {
 		int width = g.guiWidth();
 		int height = g.guiHeight();
 
-		drawBackground(g, palette, width, height);
+		Draw.albumBackground(g, palette, width, height,
+				WavePlayerClient.CONFIG.animateBackground, WavePlayerClient.CONFIG.reducedMotion);
 		hits.clear();
 
 		if (!WavePlayerClient.CONFIG.hasToken()) {
@@ -86,39 +87,6 @@ public final class WaveScreen extends Screen {
 			drawPlayer(g, client, player, playback, art, palette, mouseX, mouseY, width, height, delta);
 			if (settingsOpen) drawSettings(g, client, player, mouseX, mouseY, width, height, palette);
 		}
-	}
-
-	private void drawBackground(GuiGraphicsExtractor g, Palette palette, int width, int height) {
-		long millis = Util.getMillis();
-		boolean animate = WavePlayerClient.CONFIG.animateBackground && !WavePlayerClient.CONFIG.reducedMotion;
-		float drift = animate ? 1f : 0f;
-		float pulse = animate ? 0.5f + 0.5f * Mth.sin(millis / 8_500f) : 0.5f;
-		int top = Palette.mix(Palette.shade(palette.deep(), 0.72f), palette.accent(), 0.10f + pulse * 0.07f);
-		int bottom = Palette.mix(0xFF07070A, palette.deep(), 0.28f);
-		g.fillGradient(0, 0, width, height, top, bottom);
-		g.fillGradient(0, 0, width, (int) (height * 0.55f), Palette.alpha(palette.dominant(), 0.10f), 0x00000000);
-
-		int accentX = (int) (width * 0.73f + Math.sin(millis / 9_500f) * 120 * drift);
-		int accentY = (int) (height * 0.22f + Math.cos(millis / 12_500f) * 76 * drift);
-		Draw.circle(g, accentX, accentY, (int) (height * (0.44f + pulse * 0.025f)),
-				Palette.alpha(palette.accent(), 0.07f));
-
-		int warmX = (int) (width * 0.12f + Math.cos(millis / 14_000f) * 96 * drift);
-		int warmY = (int) (height * 0.8f + Math.sin(millis / 10_500f) * 68 * drift);
-		Draw.circle(g, warmX, warmY, (int) (height * 0.38f), Palette.alpha(palette.dominant(), 0.075f));
-
-		int softX = (int) (width * 0.48f + Math.sin(millis / 17_000f) * 150 * drift);
-		int softY = (int) (height * 0.5f + Math.cos(millis / 15_500f) * 90 * drift);
-		Draw.circle(g, softX, softY, (int) (height * 0.30f), Palette.alpha(palette.soft(), 0.09f));
-
-		int lightX = (int) (width * 0.86f + Math.cos(millis / 11_000f) * 70 * drift);
-		int lightY = (int) (height * 0.66f + Math.sin(millis / 13_500f) * 55 * drift);
-		Draw.circle(g, lightX, lightY, (int) (height * 0.17f),
-				Palette.alpha(Palette.lighten(palette.accent(), 0.28f), 0.045f));
-
-		g.fillGradient(0, 0, width, 70, 0x78000000, 0x00000000);
-		g.fillGradient(0, height - 90, width, height, 0x00000000, 0xA8000000);
-		g.fill(0, 0, width, 1, 0x22FFFFFF);
 	}
 
 	private void drawPlayer(GuiGraphicsExtractor g, Minecraft client, PlayerService player, Playback playback,
@@ -154,25 +122,29 @@ public final class WaveScreen extends Screen {
 		Draw.text(g, client.font, "SPOTIFY FOR MINECRAFT", logoX + 34, y + 7, 0x66FFFFFF);
 
 		String device = playback.deviceName();
-		if (!device.isBlank()) {
-			String label = "PLAYING ON " + device.toUpperCase();
-			Draw.centered(g, client.font, Draw.fit(client.font, label, Math.max(80, layout.rightX() - logoX - 210)),
-					(logoX + layout.rightX()) / 2, y + 1, 0x70FFFFFF);
-		}
+		String deviceLabel = device.isBlank() ? "SELECT DEVICE" : "PLAYING ON " + device.toUpperCase();
+		String shownDevice = Draw.fit(client.font, deviceLabel, Math.max(90, layout.rightX() - logoX - 280));
+		int deviceTextX = (logoX + layout.rightX()) / 2 - client.font.width(shownDevice) / 2;
+		Draw.text(g, client.font, shownDevice, deviceTextX, y + 1, device.isBlank() ? 0x99FFFFFF : 0x70FFFFFF);
+		addHit(deviceTextX - 8, y - 4, client.font.width(shownDevice) + 16, 19, this::openDevices);
 
 		int closeX = width - layout.margin() - 14;
 		int gearX = closeX - 36;
+		int searchX = gearX - 36;
 		boolean closeHover = inside(mouseX, mouseY, closeX - 12, y - 7, 24, 24);
 		boolean gearHover = inside(mouseX, mouseY, gearX - 12, y - 7, 24, 24);
+		boolean searchHover = inside(mouseX, mouseY, searchX - 12, y - 7, 24, 24);
 		Draw.circle(g, closeX, y + 5, 13, closeHover ? 0x38FFFFFF : 0x20FFFFFF);
 		Draw.circle(g, gearX, y + 5, 13, gearHover ? 0x38FFFFFF : 0x20FFFFFF);
+		Draw.circle(g, searchX, y + 5, 13, searchHover ? 0x38FFFFFF : 0x20FFFFFF);
 		Draw.close(g, closeX - 6, y - 1, 12, closeHover ? 0xFFFFFFFF : 0xE6FFFFFF);
 		Draw.gear(g, gearX - 7, y - 2, 14, gearHover ? 0xFFFFFFFF : 0xD9FFFFFF);
+		Draw.search(g, searchX - 6, y - 1, 13, searchHover ? 0xFFFFFFFF : 0xD9FFFFFF);
 
 		String account = WavePlayerClient.CONFIG.accountName;
 		if (!account.isBlank()) {
 			String label = Draw.fit(client.font, account, 110);
-			Draw.text(g, client.font, label, gearX - 22 - client.font.width(label), y + 1, 0x77FFFFFF);
+			Draw.text(g, client.font, label, searchX - 22 - client.font.width(label), y + 1, 0x77FFFFFF);
 		}
 
 		addHit(closeX - 12, y - 7, 24, 24, this::onClose);
@@ -180,6 +152,7 @@ public final class WaveScreen extends Screen {
 			if (settingsOpen) WavePlayerClient.CONFIG.save();
 			settingsOpen = !settingsOpen;
 		});
+		addHit(searchX - 12, y - 7, 24, 24, this::openSearch);
 	}
 
 	private void drawLeft(GuiGraphicsExtractor g, Minecraft client, PlayerService player, Playback playback,
@@ -686,6 +659,14 @@ public final class WaveScreen extends Screen {
 		};
 	}
 
+	private void openSearch() {
+		Minecraft.getInstance().gui.setScreen(new WaveSearchScreen(this));
+	}
+
+	private void openDevices() {
+		Minecraft.getInstance().gui.setScreen(new DevicePickerScreen(this));
+	}
+
 	@Override
 	public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
 		if (settingsOpen) {
@@ -813,6 +794,8 @@ public final class WaveScreen extends Screen {
 			case InputConstants.KEY_R -> player.cycleRepeat();
 			case InputConstants.KEY_M -> player.toggleMute();
 			case InputConstants.KEY_H -> WaveKeys.toggleHud();
+			case InputConstants.KEY_F -> openSearch();
+			case InputConstants.KEY_V -> openDevices();
 			case InputConstants.KEY_TAB -> tab = tab == 0 ? 1 : 0;
 			case InputConstants.KEY_P -> onClose();
 			default -> {
