@@ -66,7 +66,7 @@ public final class WaveHud implements HudElement {
 		int artSize = 50;
 		int artX = x + 16;
 		int artY = y + 17;
-		if (art != null) Draw.art(g, art.coverId(), artSize, artX, artY, 12, 0xFF101014);
+		if (art != null) Draw.art(g, art.coverId(), artSize, artX, artY);
 		else Draw.artPlaceholder(g, artX, artY, artSize, 12, palette);
 
 		int textX = x + 78;
@@ -116,7 +116,7 @@ public final class WaveHud implements HudElement {
 		int artSize = 82;
 		int artX = x + 16;
 		int artY = y + 16;
-		if (art != null) Draw.art(g, art.coverId(), artSize, artX, artY, 16, 0xFF0D0D12);
+		if (art != null) Draw.art(g, art.coverId(), artSize, artX, artY);
 		else Draw.artPlaceholder(g, artX, artY, artSize, 16, palette);
 
 		int textX = x + 112;

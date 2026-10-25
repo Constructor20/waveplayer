@@ -47,8 +47,18 @@ public final class Draw {
 	}
 
 	public static void ring(GuiGraphicsExtractor g, int cx, int cy, int radius, int thickness, int color) {
-		circle(g, cx, cy, radius, color);
-		circle(g, cx, cy, Math.max(0, radius - thickness), 0x00000000);
+		if (radius <= 0) return;
+		int inner = Math.max(0, radius - Math.max(1, thickness));
+		for (int dy = -radius; dy <= radius; dy++) {
+			int half = (int) Math.sqrt(radius * radius - dy * dy);
+			if (Math.abs(dy) >= inner) {
+				g.fill(cx - half, cy + dy, cx + half + 1, cy + dy + 1, color);
+				continue;
+			}
+			int innerHalf = (int) Math.sqrt(inner * inner - dy * dy);
+			g.fill(cx - half, cy + dy, cx - innerHalf, cy + dy + 1, color);
+			g.fill(cx + innerHalf, cy + dy, cx + half + 1, cy + dy + 1, color);
+		}
 	}
 
 	public static void line(GuiGraphicsExtractor g, float x1, float y1, float x2, float y2, float thickness, int color) {
@@ -246,18 +256,8 @@ public final class Draw {
 		if (filled > height) circle(g, x + filled - height / 2, y + height / 2, Math.max(1, height / 2), fill);
 	}
 
-	public static void art(GuiGraphicsExtractor g, Identifier texture, int size, int x, int y, int radius, int background) {
+	public static void art(GuiGraphicsExtractor g, Identifier texture, int size, int x, int y) {
 		g.blit(net.minecraft.client.renderer.RenderPipelines.GUI_TEXTURED, texture, x, y, 0f, 0f, size, size, size, size);
-		if (radius <= 0) return;
-		for (int row = 0; row < radius; row++) {
-			int dy = radius - row;
-			int inset = radius - (int) Math.sqrt(Math.max(0, radius * radius - dy * dy));
-			if (inset <= 0) continue;
-			g.fill(x, y + row, x + inset, y + row + 1, background);
-			g.fill(x + size - inset, y + row, x + size, y + row + 1, background);
-			g.fill(x, y + size - row - 1, x + inset, y + size - row, background);
-			g.fill(x + size - inset, y + size - row - 1, x + size, y + size - row, background);
-		}
 	}
 
 	public static void artPlaceholder(GuiGraphicsExtractor g, int x, int y, int size, int radius, Palette palette) {

@@ -1,7 +1,6 @@
 package dev.waveplayer.ui;
 
 import com.mojang.blaze3d.platform.InputConstants;
-import net.minecraft.client.renderer.RenderPipelines;
 import dev.waveplayer.WavePlayerClient;
 import dev.waveplayer.config.WaveConfig;
 import dev.waveplayer.input.WaveKeys;
@@ -78,7 +77,7 @@ public final class WaveScreen extends Screen {
 		int width = g.guiWidth();
 		int height = g.guiHeight();
 
-		drawBackground(g, art, palette, width, height);
+		drawBackground(g, palette, width, height);
 		hits.clear();
 
 		if (!WavePlayerClient.CONFIG.hasToken()) {
@@ -89,24 +88,33 @@ public final class WaveScreen extends Screen {
 		}
 	}
 
-	private void drawBackground(GuiGraphicsExtractor g, ArtCache.Art art, Palette palette, int width, int height) {
-		if (art != null && WavePlayerClient.CONFIG.animateBackground) {
-			g.blit(RenderPipelines.GUI_TEXTURED, art.backdropId(), 0, 0, 0f, 0f, width, height, 56, 56);
-			g.fillGradient(0, 0, width, height, 0x9207070A, 0xF009090C);
-		} else {
-			int top = Palette.alpha(Palette.mix(palette.deep(), 0xFF15121C, 0.45f), 1f);
-			int bottom = 0xFF07070A;
-			g.fillGradient(0, 0, width, height, top, bottom);
-		}
-
+	private void drawBackground(GuiGraphicsExtractor g, Palette palette, int width, int height) {
 		long millis = Util.getMillis();
-		float drift = WavePlayerClient.CONFIG.animateBackground ? 1f : 0f;
-		int blob1X = (int) (width * 0.72f + Math.sin(millis / 11_000f) * 110 * drift);
-		int blob1Y = (int) (height * 0.2f + Math.cos(millis / 13_000f) * 70 * drift);
-		Draw.circle(g, blob1X, blob1Y, (int) (height * 0.42f), Palette.alpha(palette.accent(), 0.055f));
-		int blob2X = (int) (width * 0.15f + Math.cos(millis / 15_000f) * 90 * drift);
-		int blob2Y = (int) (height * 0.82f + Math.sin(millis / 12_000f) * 60 * drift);
-		Draw.circle(g, blob2X, blob2Y, (int) (height * 0.36f), Palette.alpha(palette.dominant(), 0.06f));
+		boolean animate = WavePlayerClient.CONFIG.animateBackground && !WavePlayerClient.CONFIG.reducedMotion;
+		float drift = animate ? 1f : 0f;
+		float pulse = animate ? 0.5f + 0.5f * Mth.sin(millis / 8_500f) : 0.5f;
+		int top = Palette.mix(Palette.shade(palette.deep(), 0.72f), palette.accent(), 0.10f + pulse * 0.07f);
+		int bottom = Palette.mix(0xFF07070A, palette.deep(), 0.28f);
+		g.fillGradient(0, 0, width, height, top, bottom);
+		g.fillGradient(0, 0, width, (int) (height * 0.55f), Palette.alpha(palette.dominant(), 0.10f), 0x00000000);
+
+		int accentX = (int) (width * 0.73f + Math.sin(millis / 9_500f) * 120 * drift);
+		int accentY = (int) (height * 0.22f + Math.cos(millis / 12_500f) * 76 * drift);
+		Draw.circle(g, accentX, accentY, (int) (height * (0.44f + pulse * 0.025f)),
+				Palette.alpha(palette.accent(), 0.07f));
+
+		int warmX = (int) (width * 0.12f + Math.cos(millis / 14_000f) * 96 * drift);
+		int warmY = (int) (height * 0.8f + Math.sin(millis / 10_500f) * 68 * drift);
+		Draw.circle(g, warmX, warmY, (int) (height * 0.38f), Palette.alpha(palette.dominant(), 0.075f));
+
+		int softX = (int) (width * 0.48f + Math.sin(millis / 17_000f) * 150 * drift);
+		int softY = (int) (height * 0.5f + Math.cos(millis / 15_500f) * 90 * drift);
+		Draw.circle(g, softX, softY, (int) (height * 0.30f), Palette.alpha(palette.soft(), 0.09f));
+
+		int lightX = (int) (width * 0.86f + Math.cos(millis / 11_000f) * 70 * drift);
+		int lightY = (int) (height * 0.66f + Math.sin(millis / 13_500f) * 55 * drift);
+		Draw.circle(g, lightX, lightY, (int) (height * 0.17f),
+				Palette.alpha(Palette.lighten(palette.accent(), 0.28f), 0.045f));
 
 		g.fillGradient(0, 0, width, 70, 0x78000000, 0x00000000);
 		g.fillGradient(0, height - 90, width, height, 0x00000000, 0xA8000000);
@@ -153,13 +161,13 @@ public final class WaveScreen extends Screen {
 		}
 
 		int closeX = width - layout.margin() - 14;
-		int gearX = closeX - 34;
+		int gearX = closeX - 36;
 		boolean closeHover = inside(mouseX, mouseY, closeX - 12, y - 7, 24, 24);
 		boolean gearHover = inside(mouseX, mouseY, gearX - 12, y - 7, 24, 24);
-		if (closeHover) Draw.circle(g, closeX, y + 5, 13, 0x22FFFFFF);
-		if (gearHover) Draw.circle(g, gearX, y + 5, 13, 0x22FFFFFF);
-		Draw.close(g, closeX - 5, y, 10, closeHover ? 0xFFFFFFFF : 0x99FFFFFF);
-		Draw.gear(g, gearX - 6, y - 1, 12, gearHover ? 0xFFFFFFFF : 0x99FFFFFF);
+		Draw.circle(g, closeX, y + 5, 13, closeHover ? 0x38FFFFFF : 0x20FFFFFF);
+		Draw.circle(g, gearX, y + 5, 13, gearHover ? 0x38FFFFFF : 0x20FFFFFF);
+		Draw.close(g, closeX - 6, y - 1, 12, closeHover ? 0xFFFFFFFF : 0xE6FFFFFF);
+		Draw.gear(g, gearX - 7, y - 2, 14, gearHover ? 0xFFFFFFFF : 0xD9FFFFFF);
 
 		String account = WavePlayerClient.CONFIG.accountName;
 		if (!account.isBlank()) {
@@ -184,7 +192,7 @@ public final class WaveScreen extends Screen {
 
 		Draw.roundedRect(g, x - 14, y - 14, size + 28, size + 28, 28, Palette.alpha(palette.accent(), 0.055f));
 		Draw.shadow(g, x, y, size, size, 20);
-		if (art != null) Draw.art(g, art.coverId(), size, x, y, 20, 0xFF0C0C10);
+		if (art != null) Draw.art(g, art.coverId(), size, x, y);
 		else Draw.artPlaceholder(g, x, y, size, 20, palette);
 
 		float titleScale = 1.42f * Mth.clamp(s, 0.78f, 1.1f);
@@ -219,7 +227,7 @@ public final class WaveScreen extends Screen {
 
 		int controlY = (int) (y + size + 118 * s);
 		int center = x + size / 2;
-		int spacing = Math.round(35 * s);
+		int spacing = Math.round(44 * s);
 		int iconSize = Math.max(13, Math.round(18 * s));
 		int playRadius = Math.max(18, Math.round(26 * s));
 
@@ -405,7 +413,7 @@ public final class WaveScreen extends Screen {
 			ArtCache.Art art = WavePlayerClient.ART.get(track.artUrl());
 			int artSize = Math.min(34, rowHeight - 10);
 			int artY = rowY + (rowHeight - artSize) / 2;
-			if (art != null) Draw.art(g, art.coverId(), artSize, x, artY, 8, 0xFF101014);
+			if (art != null) Draw.art(g, art.coverId(), artSize, x, artY);
 			else Draw.artPlaceholder(g, x, artY, artSize, 8, palette);
 			int textX = x + artSize + 12;
 			int maxWidth = width - artSize - 50;
@@ -556,8 +564,8 @@ public final class WaveScreen extends Screen {
 		int closeX = x + pw - 24;
 		int closeY = y + 26;
 		boolean closeHover = inside(mouseX, mouseY, closeX - 11, closeY - 10, 24, 24);
-		if (closeHover) Draw.circle(g, closeX, closeY, 12, 0x22FFFFFF);
-		Draw.close(g, closeX - 5, closeY - 5, 10, closeHover ? 0xFFFFFFFF : 0x88FFFFFF);
+		Draw.circle(g, closeX, closeY, 13, closeHover ? 0x38FFFFFF : 0x20FFFFFF);
+		Draw.close(g, closeX - 6, closeY - 6, 12, closeHover ? 0xFFFFFFFF : 0xE6FFFFFF);
 		addHit(closeX - 11, closeY - 10, 24, 24, () -> {
 			settingsOpen = false;
 			WavePlayerClient.CONFIG.save();
