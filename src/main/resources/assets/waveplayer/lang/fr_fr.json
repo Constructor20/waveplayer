@@ -1,0 +1,16 @@
+{
+  "key.category.waveplayer.player": "Wave Player",
+  "key.waveplayer.open": "Ouvrir Wave Player",
+  "key.waveplayer.hud": "Afficher le mini-player",
+  "key.waveplayer.play_pause": "Lecture / Pause",
+  "key.waveplayer.next": "Piste suivante",
+  "key.waveplayer.previous": "Piste précédente",
+  "key.waveplayer.like": "Ajouter la piste",
+  "key.waveplayer.shuffle": "Lecture aléatoire",
+  "key.waveplayer.repeat": "Changer la répétition",
+  "key.waveplayer.mute": "Couper / rétablir le son",
+  "key.waveplayer.volume_up": "Augmenter le volume",
+  "key.waveplayer.volume_down": "Baisser le volume",
+  "key.waveplayer.seek_forward": "Avancer",
+  "key.waveplayer.seek_back": "Reculer"
+}

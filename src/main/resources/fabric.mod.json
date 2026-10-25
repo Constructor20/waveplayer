@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "id": "waveplayer",
+  "version": "${version}",
+  "name": "Wave Player",
+  "description": "An Apple Music inspired Spotify player for Minecraft. Controller and now-playing overlay for Spotify Connect, with synced lyrics and a living palette.",
+  "authors": ["chris"],
+  "contact": {},
+  "license": "MIT",
+  "icon": "assets/waveplayer/icon.png",
+  "environment": "client",
+  "entrypoints": {
+    "client": ["dev.waveplayer.WavePlayerClient"]
+  },
+  "depends": {
+    "fabricloader": ">=0.19.0",
+    "minecraft": "~26.2",
+    "java": ">=25",
+    "fabric-api": "*"
+  }
+}
