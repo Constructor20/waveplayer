@@ -5,6 +5,7 @@ import dev.waveplayer.WavePlayerClient;
 import dev.waveplayer.media.ArtCache;
 import dev.waveplayer.media.Palette;
 import dev.waveplayer.spotify.Playback;
+import dev.waveplayer.spotify.LibraryItem;
 import dev.waveplayer.spotify.PlayerService;
 import dev.waveplayer.spotify.SearchItem;
 import dev.waveplayer.spotify.SearchResults;
@@ -271,8 +272,22 @@ public final class WaveSearchScreen extends Screen {
 			Draw.roundedRect(g, actionX, y + 9, 54, 20, 7, actionHover ? 0x2FFFFFFF : 0x14FFFFFF);
 			Draw.play(g, actionX + 8, y + 14, 8, actionHover ? 0xFFFFFFFF : 0xAAFFFFFF);
 			Draw.text(g, client.font, "PLAY", actionX + 21, y + 15, actionHover ? 0xE6FFFFFF : 0x88FFFFFF);
-			if (clickable) addHit(contentX, y, contentWidth, height, () -> play(player, item));
+			if (clickable && item.kind() == SearchItem.Kind.ARTIST) {
+				addHit(contentX, y, contentWidth, height, () -> openArtist(item));
+				addHit(actionX, y + 9, 54, 20, () -> play(player, item));
+			} else if (clickable) {
+				addHit(contentX, y, contentWidth, height, () -> play(player, item));
+			}
 		}
+	}
+
+	private void openArtist(SearchItem item) {
+		String uri = item.uri() == null ? "" : item.uri();
+		String id = uri.startsWith("spotify:artist:") ? uri.substring("spotify:artist:".length()) : "";
+		if (id.isBlank()) return;
+		SpotifyAppScreen app = parent instanceof SpotifyAppScreen screen ? screen : new SpotifyAppScreen();
+		app.openArtist(new LibraryItem(LibraryItem.Kind.ARTIST, id, uri, item.title(), "Artist", item.artUrl()));
+		Minecraft.getInstance().gui.setScreen(app);
 	}
 
 	private static void play(PlayerService player, SearchItem item) {

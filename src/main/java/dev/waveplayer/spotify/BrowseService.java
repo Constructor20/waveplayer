@@ -44,6 +44,10 @@ public final class BrowseService {
 	private volatile int collectionOffset;
 	private volatile int collectionTotal;
 	private volatile String collectionMessage = "";
+	private final AtomicInteger artistVersion = new AtomicInteger();
+	private volatile ArtistPage artist = ArtistPage.EMPTY;
+	private volatile boolean artistLoading;
+	private volatile boolean followBusy;
 
 	public BrowseService(WaveConfig config) {
 		this.api = new SpotifyApi(config);
@@ -329,6 +333,165 @@ public final class BrowseService {
 		collectionLoadingMore = false;
 		collectionOffset = 0;
 		collectionTotal = 0;
+	}
+
+	public ArtistPage artist() {
+		return artist;
+	}
+
+	public boolean artistLoading() {
+		return artistLoading;
+	}
+
+	public boolean followBusy() {
+		return followBusy;
+	}
+
+	/** Loads an artist profile and discography. Only uses endpoints still open to Development Mode apps. */
+	public void openArtist(LibraryItem item) {
+		if (item == null || item.kind() != LibraryItem.Kind.ARTIST || item.id().isBlank()) return;
+		int version = artistVersion.incrementAndGet();
+		artist = ArtistPage.placeholder(item);
+		artistLoading = true;
+		actions.execute(() -> {
+			String name = item.name();
+			String art = item.artUrl();
+			String genres = "";
+			String error = "";
+			List<LibraryItem> albums = new ArrayList<>();
+			List<LibraryItem> singles = new ArrayList<>();
+			List<LibraryItem> compilations = new ArrayList<>();
+			try {
+				JsonObject profile = api.get("/artists/" + item.id());
+				if (!string(profile, "name").isBlank()) name = string(profile, "name");
+				String profileArt = Track.imageUrl(profile.get("images"));
+				if (!profileArt.isBlank()) art = profileArt;
+				genres = joinStrings(array(profile, "genres"), 3);
+			} catch (Exception e) {
+				LOGGER.warn("Artist profile failed for {}: {}", item.name(), e.getMessage());
+			}
+			try {
+				for (Release release : loadArtistReleases(item.id())) {
+					switch (release.type()) {
+						case "single" -> singles.add(release.item());
+						case "compilation" -> compilations.add(release.item());
+						default -> albums.add(release.item());
+					}
+				}
+			} catch (Exception e) {
+				error = friendly(e, "Couldn't load this artist's releases.");
+				LOGGER.warn("Artist releases failed for {}: {}", item.name(), error);
+			}
+			if (version != artistVersion.get()) return;
+			artist = new ArtistPage(item, name, genres, art, List.copyOf(albums), List.copyOf(singles),
+					List.copyOf(compilations), false, false, error);
+			artistLoading = false;
+			refreshFollowing(item, version);
+		});
+	}
+
+	public void closeArtist() {
+		artistVersion.incrementAndGet();
+		artist = ArtistPage.EMPTY;
+		artistLoading = false;
+	}
+
+	/** Follows or unfollows through the unified /me/library endpoint (PUT/DELETE /me/following were removed). */
+	public void toggleFollow() {
+		ArtistPage current = artist;
+		if (current.source() == null || !current.followKnown() || followBusy) return;
+		boolean target = !current.following();
+		int version = artistVersion.get();
+		followBusy = true;
+		artist = current.withFollowing(target);
+		actions.execute(() -> {
+			try {
+				String encoded = SpotifyApi.enc(current.uri());
+				if (target) api.put("/me/library?uris=" + encoded, null);
+				else api.delete("/me/library?uris=" + encoded);
+				loaded = false;
+			} catch (Exception e) {
+				if (version == artistVersion.get()) {
+					ArtistPage reverted = artist.withFollowing(!target);
+					artist = new ArtistPage(reverted.source(), reverted.name(), reverted.genres(), reverted.artUrl(),
+							reverted.albums(), reverted.singles(), reverted.compilations(), reverted.following(),
+							true, friendly(e, "Couldn't update this artist."));
+				}
+			} finally {
+				followBusy = false;
+			}
+		});
+	}
+
+	private void refreshFollowing(LibraryItem item, int version) {
+		try {
+			JsonElement element = api.getElement("/me/library/contains?uris=" + SpotifyApi.enc(item.uri()));
+			if (element != null && element.isJsonArray() && !element.getAsJsonArray().isEmpty()
+					&& version == artistVersion.get()) {
+				artist = artist.withFollowing(element.getAsJsonArray().get(0).getAsBoolean());
+			}
+		} catch (Exception e) {
+			LOGGER.debug("Follow state unavailable for {}: {}", item.name(), e.getMessage());
+		}
+	}
+
+	private List<Release> loadArtistReleases(String artistId) throws Exception {
+		List<Release> found = new ArrayList<>();
+		int limit = 50;
+		int offset = 0;
+		for (int page = 0; page < 6; page++) {
+			JsonObject json;
+			try {
+				json = api.get("/artists/" + artistId + "/albums?include_groups=album,single,compilation&limit="
+						+ limit + "&offset=" + offset);
+			} catch (SpotifyApi.ApiException e) {
+				// Some Development Mode quotas cap page size; retry once with a small page.
+				if (e.status() != 400 || limit == 10) throw e;
+				limit = 10;
+				page--;
+				continue;
+			}
+			JsonArray items = array(json, "items");
+			if (items == null || items.isEmpty()) break;
+			for (JsonElement element : items) {
+				if (!element.isJsonObject()) continue;
+				Release release = parseRelease(element.getAsJsonObject());
+				if (release != null) found.add(release);
+			}
+			offset += items.size();
+			if (offset >= integer(json, "total") || string(json, "next").isBlank()) break;
+		}
+		return found;
+	}
+
+	private record Release(String type, LibraryItem item) {
+	}
+
+	private static Release parseRelease(JsonObject album) {
+		String id = string(album, "id");
+		String name = string(album, "name");
+		String uri = string(album, "uri");
+		if (id.isBlank() || name.isBlank() || uri.isBlank()) return null;
+		String type = string(album, "album_type");
+		String label = switch (type) {
+			case "single" -> integer(album, "total_tracks") > 3 ? "EP" : "Single";
+			case "compilation" -> "Compilation";
+			default -> "Album";
+		};
+		String date = string(album, "release_date");
+		String subtitle = date.length() >= 4 ? label + " · " + date.substring(0, 4) : label;
+		return new Release(type, new LibraryItem(LibraryItem.Kind.ALBUM, id, uri, name, subtitle,
+				Track.imageUrl(album.get("images"))));
+	}
+
+	private static String joinStrings(JsonArray array, int max) {
+		if (array == null) return "";
+		List<String> values = new ArrayList<>();
+		for (JsonElement element : array) {
+			if (values.size() >= max) break;
+			if (element.isJsonPrimitive() && !element.getAsString().isBlank()) values.add(element.getAsString());
+		}
+		return String.join(" · ", values);
 	}
 
 	private List<LibraryItem> loadAllPlaylists() throws Exception {
