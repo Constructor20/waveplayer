@@ -2,25 +2,32 @@ package dev.waveplayer.config;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import net.fabricmc.loader.api.FabricLoader;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.util.HashMap;
 import java.util.Map;
 
 public final class WaveConfig {
 	private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
 	private static final Path PATH = FabricLoader.getInstance().getConfigDir().resolve("waveplayer.json");
+	/** Spotify credentials live apart from the settings so the config folder can be shared safely. */
+	private static final Path AUTH_PATH = FabricLoader.getInstance().getConfigDir().resolve("waveplayer-auth.json");
 	private static final int HUD_VERSION = 2;
 
 	public String clientId = "";
-	public String accessToken = "";
-	public String refreshToken = "";
-	public long expiresAt = 0L;
-	public String accountName = "";
+	// Stored in waveplayer-auth.json, never in waveplayer.json (transient = skipped by Gson).
+	public transient String accessToken = "";
+	public transient String refreshToken = "";
+	public transient long expiresAt = 0L;
+	public transient String accountName = "";
 	public boolean showHud = true;
 	public boolean hudDetailed = true;
 	public boolean showLyrics = true;
@@ -64,18 +71,28 @@ public final class WaveConfig {
 	public String hudSavedPreset = "";
 
 	public static WaveConfig load() {
-		if (!Files.exists(PATH)) {
-			return new WaveConfig();
+		WaveConfig config = new WaveConfig();
+		JsonObject raw = null;
+		if (Files.exists(PATH)) {
+			try {
+				String json = Files.readString(PATH, StandardCharsets.UTF_8);
+				WaveConfig parsed = GSON.fromJson(json, WaveConfig.class);
+				if (parsed != null) config = parsed;
+				JsonElement element = JsonParser.parseString(json);
+				if (element.isJsonObject()) raw = element.getAsJsonObject();
+			} catch (Exception ignored) {
+				config = new WaveConfig();
+			}
 		}
-		try {
-			String json = Files.readString(PATH, StandardCharsets.UTF_8);
-			WaveConfig config = GSON.fromJson(json, WaveConfig.class);
-			if (config == null) config = new WaveConfig();
-			config.normalize();
-			return config;
-		} catch (Exception ignored) {
-			return new WaveConfig();
+		config.normalize();
+		boolean authLoaded = config.loadAuth();
+		if (raw != null && hasLegacyAuth(raw)) {
+			// Older configs kept tokens in waveplayer.json: move them out and rewrite both files,
+			// so the settings file never carries credentials again.
+			if (!authLoaded) config.migrateLegacyAuth(raw);
+			config.save();
 		}
+		return config;
 	}
 
 	public synchronized void save() {
@@ -84,6 +101,82 @@ public final class WaveConfig {
 			Files.writeString(PATH, GSON.toJson(this), StandardCharsets.UTF_8);
 		} catch (IOException ignored) {
 		}
+		saveAuth();
+	}
+
+	private boolean loadAuth() {
+		if (!Files.exists(AUTH_PATH)) return false;
+		try {
+			AuthData data = GSON.fromJson(Files.readString(AUTH_PATH, StandardCharsets.UTF_8), AuthData.class);
+			if (data == null) return false;
+			accessToken = nullToEmpty(data.accessToken);
+			refreshToken = nullToEmpty(data.refreshToken);
+			expiresAt = data.expiresAt;
+			accountName = nullToEmpty(data.accountName);
+			return true;
+		} catch (Exception ignored) {
+			return false;
+		}
+	}
+
+	private static boolean hasLegacyAuth(JsonObject raw) {
+		return raw.has("accessToken") || raw.has("refreshToken") || raw.has("expiresAt") || raw.has("accountName");
+	}
+
+	private void migrateLegacyAuth(JsonObject raw) {
+		try {
+			accessToken = stringOf(raw, "accessToken");
+			refreshToken = stringOf(raw, "refreshToken");
+			expiresAt = raw.has("expiresAt") ? raw.get("expiresAt").getAsLong() : 0L;
+			accountName = stringOf(raw, "accountName");
+		} catch (Exception ignored) {
+			accessToken = "";
+			refreshToken = "";
+			expiresAt = 0L;
+			accountName = "";
+		}
+	}
+
+	private void saveAuth() {
+		try {
+			if (accessToken.isBlank() && refreshToken.isBlank() && accountName.isBlank()) {
+				Files.deleteIfExists(AUTH_PATH);
+				return;
+			}
+			AuthData data = new AuthData();
+			data.accessToken = accessToken;
+			data.refreshToken = refreshToken;
+			data.expiresAt = expiresAt;
+			data.accountName = accountName;
+			Files.createDirectories(AUTH_PATH.getParent());
+			Files.writeString(AUTH_PATH, GSON.toJson(data), StandardCharsets.UTF_8);
+			restrictToOwner(AUTH_PATH);
+		} catch (IOException ignored) {
+		}
+	}
+
+	private static void restrictToOwner(Path path) {
+		try {
+			Files.setPosixFilePermissions(path, PosixFilePermissions.fromString("rw-------"));
+		} catch (UnsupportedOperationException | IOException ignored) {
+			// Windows has no POSIX permissions; the user profile ACL already protects .minecraft.
+		}
+	}
+
+	private static String stringOf(JsonObject raw, String key) {
+		JsonElement value = raw.get(key);
+		return value == null || value.isJsonNull() ? "" : value.getAsString();
+	}
+
+	private static String nullToEmpty(String value) {
+		return value == null ? "" : value;
+	}
+
+	private static final class AuthData {
+		String accessToken = "";
+		String refreshToken = "";
+		long expiresAt = 0L;
+		String accountName = "";
 	}
 
 	public boolean hasToken() {

@@ -26,7 +26,7 @@ public final class WaveKeys {
 	public static final KeyMapping PLAY_PAUSE = register("play_pause", InputConstants.KEY_K);
 	public static final KeyMapping NEXT = register("next", InputConstants.KEY_N);
 	public static final KeyMapping PREVIOUS = register("previous", InputConstants.KEY_B);
-	public static final KeyMapping LIKE = register("like", InputConstants.KEY_L);
+	public static final KeyMapping LIKE = register("like", InputConstants.UNKNOWN.getValue()); // L is vanilla Advancements; Alt+L still likes
 	public static final KeyMapping SHUFFLE = register("shuffle", InputConstants.KEY_O);
 	public static final KeyMapping REPEAT = register("repeat", InputConstants.KEY_R);
 	public static final KeyMapping MUTE = register("mute", InputConstants.KEY_M);

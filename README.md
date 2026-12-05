@@ -50,7 +50,7 @@ Wave Player uses the official Spotify Web API and Spotify Connect. It does not u
 5. In Minecraft, open Wave Player and paste the Client ID into the setup screen.
 6. Press **Connect** and finish the login in your browser.
 
-The Client ID identifies the Spotify application, not your account. The mod stores OAuth tokens locally in `.minecraft/config/waveplayer.json`. No password or Client Secret is used.
+The Client ID identifies the Spotify application, not your account. Settings live in `.minecraft/config/waveplayer.json`; OAuth tokens are kept separately in `.minecraft/config/waveplayer-auth.json`, so you can share your settings or ship them in a modpack without leaking your Spotify login. **Never share `waveplayer-auth.json`.** No password or Client Secret is used.
 
 ## Build
 
@@ -58,7 +58,9 @@ The Client ID identifies the Spotify application, not your account. The mod stor
 ./gradlew build
 ```
 
-The mod jar is written to `build/libs/waveplayer-1.0.0.jar`.
+You do not need Java 25 installed: the Gradle wrapper downloads a matching JDK automatically (see `gradle/gradle-daemon-jvm.properties`). Any Java 17+ is enough to start the wrapper.
+
+The mod jar is written to `build/libs/waveplayer-1.0.1.jar`.
 
 ## Project layout
 
