@@ -4,6 +4,7 @@ import com.mojang.blaze3d.platform.InputConstants;
 import com.mojang.blaze3d.platform.Window;
 import dev.waveplayer.WavePlayerClient;
 import dev.waveplayer.spotify.PlayerService;
+import dev.waveplayer.ui.SpotifyAppScreen;
 import dev.waveplayer.ui.WaveHud;
 import dev.waveplayer.ui.WaveScreen;
 import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
@@ -51,7 +52,7 @@ public final class WaveKeys {
 	}
 
 	public static void init() {
-		DIRECT.put(OPEN, WaveKeys::openPlayer);
+		DIRECT.put(OPEN, WaveKeys::openApp);
 		DIRECT.put(HUD, WaveKeys::toggleHud);
 		DIRECT.put(PLAY_PAUSE, () -> WavePlayerClient.PLAYER.togglePlayPause());
 		DIRECT.put(NEXT, () -> WavePlayerClient.PLAYER.next());
@@ -72,7 +73,7 @@ public final class WaveKeys {
 		MACROS.put(InputConstants.KEY_M, () -> WavePlayerClient.PLAYER.toggleMute());
 		MACROS.put(InputConstants.KEY_O, () -> WavePlayerClient.PLAYER.toggleShuffle());
 		MACROS.put(InputConstants.KEY_R, () -> WavePlayerClient.PLAYER.cycleRepeat());
-		MACROS.put(InputConstants.KEY_P, WaveKeys::openPlayer);
+		MACROS.put(InputConstants.KEY_P, WaveKeys::openApp);
 		MACROS.put(InputConstants.KEY_H, WaveKeys::toggleHud);
 	}
 
@@ -141,12 +142,14 @@ public final class WaveKeys {
 		if (HELD.add(key)) action.run();
 	}
 
-	private static void openPlayer() {
+	private static void openApp() {
 		Minecraft client = Minecraft.getInstance();
 		if (client.gui.screen() == null) {
-			client.gui.setScreen(new WaveScreen());
-		} else if (client.gui.screen() instanceof WaveScreen) {
+			client.gui.setScreen(new SpotifyAppScreen());
+		} else if (client.gui.screen() instanceof SpotifyAppScreen) {
 			client.gui.setScreen(null);
+		} else if (client.gui.screen() instanceof WaveScreen) {
+			client.gui.setScreen(new SpotifyAppScreen());
 		}
 	}
 

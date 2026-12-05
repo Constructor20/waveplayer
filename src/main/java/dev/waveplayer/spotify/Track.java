@@ -6,7 +6,6 @@ import com.google.gson.JsonObject;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.stream.Collectors;
 
 public record Track(
 		String id,
@@ -65,9 +64,10 @@ public record Track(
 
 	public String shortArtists() {
 		if (artists == null || artists.isBlank()) return "";
-		List<String> parts = List.of(artists.split(", "));
-		if (parts.size() <= 1) return artists;
-		return parts.stream().limit(2).collect(Collectors.joining(", "));
+		int first = artists.indexOf(',');
+		if (first < 0) return artists;
+		int second = artists.indexOf(',', first + 2);
+		return second < 0 ? artists : artists.substring(0, second);
 	}
 
 	public String key() {

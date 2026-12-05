@@ -10,18 +10,20 @@ public record SearchItem(
 		boolean explicit
 ) {
 	public boolean track() {
-		return kind == Kind.TRACK;
+		return kind == Kind.TRACK || kind == Kind.EPISODE;
 	}
 
 	public boolean context() {
-		return kind == Kind.ALBUM || kind == Kind.ARTIST || kind == Kind.PLAYLIST;
+		return kind == Kind.ALBUM || kind == Kind.ARTIST || kind == Kind.PLAYLIST || kind == Kind.SHOW;
 	}
 
 	public enum Kind {
 		TRACK("SONGS", "TRACK"),
+		EPISODE("EPISODES", "EPISODE"),
 		ALBUM("ALBUMS", "ALBUM"),
 		ARTIST("ARTISTS", "ARTIST"),
-		PLAYLIST("PLAYLISTS", "PLAYLIST");
+		PLAYLIST("PLAYLISTS", "PLAYLIST"),
+		SHOW("PODCASTS", "PODCAST");
 
 		private final String section;
 		private final String label;

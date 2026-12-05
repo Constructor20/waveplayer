@@ -36,6 +36,8 @@ public final class SpotifyAuth {
 			"user-library-modify",
 			"playlist-read-private",
 			"playlist-read-collaborative",
+			"user-follow-read",
+			"user-read-recently-played",
 			"user-read-private"
 	);
 
@@ -70,7 +72,7 @@ public final class SpotifyAuth {
 				+ "&code_challenge_method=S256"
 				+ "&code_challenge=" + enc(challenge)
 				+ "&state=" + enc(state)
-				+ "&show_dialog=false";
+				+ "&show_dialog=true";
 
 		try {
 			server = HttpServer.create(new InetSocketAddress("127.0.0.1", 25566), 0);

@@ -3,12 +3,35 @@ package dev.waveplayer.ui;
 import dev.waveplayer.media.Palette;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.renderer.RenderPipelines;
 import net.minecraft.resources.Identifier;
 import net.minecraft.util.ARGB;
 import net.minecraft.util.Mth;
 import net.minecraft.util.Util;
 
 public final class Draw {
+	private static final String MOD_ID = "waveplayer";
+	private static final Identifier GLOW = texture("glow");
+	private static final Identifier CIRCLE = texture("circle");
+	private static final Identifier SHUFFLE = icon("shuffle");
+	private static final Identifier REPEAT = icon("repeat");
+	private static final Identifier PREVIOUS = icon("previous");
+	private static final Identifier NEXT = icon("next");
+	private static final Identifier PLAY = icon("play");
+	private static final Identifier PAUSE = icon("pause");
+	private static final Identifier HEART = icon("heart");
+	private static final Identifier QUEUE = icon("queue");
+	private static final Identifier SPEAKER = icon("speaker");
+	private static final Identifier SEARCH = icon("search");
+	private static final Identifier GEAR = icon("gear");
+	private static final Identifier CLOSE = icon("close");
+	private static final Identifier BACK = icon("back");
+	private static final Identifier CHEVRON_DOWN = icon("chevron_down");
+	private static final Identifier CHEVRON_UP = icon("chevron_up");
+	private static final Identifier HOME = icon("home");
+	private static final Identifier LIBRARY = icon("library");
+	private static final Identifier PLUS = icon("plus");
+
 	private Draw() {
 	}
 
@@ -25,21 +48,21 @@ public final class Draw {
 
 		int accentX = (int) (width * 0.73f + Math.sin(millis / 9_500f) * 120 * drift);
 		int accentY = (int) (height * 0.22f + Math.cos(millis / 12_500f) * 76 * drift);
-		Draw.circle(g, accentX, accentY, (int) (height * (0.44f + pulse * 0.025f)),
-				Palette.alpha(palette.accent(), 0.07f));
+		glow(g, accentX, accentY, (int) (height * (0.44f + pulse * 0.025f)),
+				Palette.alpha(palette.accent(), 0.14f));
 
 		int warmX = (int) (width * 0.12f + Math.cos(millis / 14_000f) * 96 * drift);
 		int warmY = (int) (height * 0.8f + Math.sin(millis / 10_500f) * 68 * drift);
-		Draw.circle(g, warmX, warmY, (int) (height * 0.38f), Palette.alpha(palette.dominant(), 0.075f));
+		glow(g, warmX, warmY, (int) (height * 0.38f), Palette.alpha(palette.dominant(), 0.14f));
 
 		int softX = (int) (width * 0.48f + Math.sin(millis / 17_000f) * 150 * drift);
 		int softY = (int) (height * 0.5f + Math.cos(millis / 15_500f) * 90 * drift);
-		Draw.circle(g, softX, softY, (int) (height * 0.30f), Palette.alpha(palette.soft(), 0.09f));
+		glow(g, softX, softY, (int) (height * 0.30f), Palette.alpha(palette.soft(), 0.16f));
 
 		int lightX = (int) (width * 0.86f + Math.cos(millis / 11_000f) * 70 * drift);
 		int lightY = (int) (height * 0.66f + Math.sin(millis / 13_500f) * 55 * drift);
-		Draw.circle(g, lightX, lightY, (int) (height * 0.17f),
-				Palette.alpha(Palette.lighten(palette.accent(), 0.28f), 0.045f));
+		glow(g, lightX, lightY, (int) (height * 0.17f),
+				Palette.alpha(Palette.lighten(palette.accent(), 0.28f), 0.09f));
 
 		g.fillGradient(0, 0, width, 70, 0x78000000, 0x00000000);
 		g.fillGradient(0, height - 90, width, height, 0x00000000, 0xA8000000);
@@ -53,223 +76,139 @@ public final class Draw {
 	public static void roundedGradient(GuiGraphicsExtractor g, int x, int y, int width, int height, int radius, int top, int bottom) {
 		if (width <= 0 || height <= 0) return;
 		int r = Math.max(0, Math.min(radius, Math.min(width, height) / 2));
-		for (int row = 0; row < height; row++) {
-			int inset = 0;
-			if (row < r) {
-				int dy = r - row;
-				inset = r - (int) Math.sqrt(Math.max(0, r * r - dy * dy));
-			} else if (row >= height - r) {
-				int dy = row - (height - r - 1);
-				inset = r - (int) Math.sqrt(Math.max(0, r * r - dy * dy));
+		if (r == 0) {
+			if (top == bottom) g.fill(x, y, x + width, y + height, top);
+			else g.fillGradient(x, y, x + width, y + height, top, bottom);
+			return;
+		}
+		if (height <= r * 2) {
+			for (int row = 0; row < height; row++) {
+				int inset = inset(row, height, r);
+				g.fill(x + inset, y + row, x + width - inset, y + row + 1, rowColor(row, height, top, bottom));
 			}
-			float t = height <= 1 ? 0f : row / (float) (height - 1);
-			int color = ARGB.srgbLerp(t, top, bottom);
-			g.fill(x + inset, y + row, x + width - inset, y + row + 1, color);
+			return;
+		}
+
+		int innerTop = y + r;
+		int innerBottom = y + height - r;
+		if (top == bottom) {
+			g.fill(x, innerTop, x + width, innerBottom, top);
+		} else {
+			float t0 = r / (float) (height - 1);
+			float t1 = (height - r - 1) / (float) (height - 1);
+			g.fillGradient(x, innerTop, x + width, innerBottom,
+					ARGB.srgbLerp(t0, top, bottom), ARGB.srgbLerp(t1, top, bottom));
+		}
+		for (int row = 0; row < r; row++) {
+			int inset = inset(row, height, r);
+			g.fill(x + inset, y + row, x + width - inset, y + row + 1, rowColor(row, height, top, bottom));
+			int other = height - 1 - row;
+			int otherInset = inset(other, height, r);
+			g.fill(x + otherInset, y + other, x + width - otherInset, y + other + 1,
+					rowColor(other, height, top, bottom));
 		}
 	}
 
 	public static void roundedOutline(GuiGraphicsExtractor g, int x, int y, int width, int height, int radius, int color) {
-		roundedRect(g, x, y, width, height, radius, color);
-		roundedRect(g, x + 1, y + 1, width - 2, height - 2, Math.max(0, radius - 1), 0x00000000);
+		if (width <= 0 || height <= 0) return;
+		int r = Math.max(0, Math.min(radius, Math.min(width, height) / 2));
+		if (r == 0) {
+			g.fill(x, y, x + width, y + 1, color);
+			g.fill(x, y + height - 1, x + width, y + height, color);
+			g.fill(x, y, x + 1, y + height, color);
+			g.fill(x + width - 1, y, x + width, y + height, color);
+			return;
+		}
+		for (int row = 0; row < height; row++) {
+			int outer = inset(row, height, r);
+			if (row == 0 || row == height - 1) {
+				g.fill(x + outer, y + row, x + width - outer, y + row + 1, color);
+				continue;
+			}
+			int inner = inset(row - 1, height - 2, Math.max(0, r - 1));
+			g.fill(x + outer, y + row, x + 1 + inner, y + row + 1, color);
+			g.fill(x + width - 1 - inner, y + row, x + width - outer, y + row + 1, color);
+		}
 	}
 
 	public static void circle(GuiGraphicsExtractor g, int cx, int cy, int radius, int color) {
 		if (radius <= 0) return;
-		for (int dy = -radius; dy <= radius; dy++) {
-			int half = (int) Math.sqrt(radius * radius - dy * dy);
-			g.fill(cx - half, cy + dy, cx + half + 1, cy + dy + 1, color);
-		}
+		int size = radius * 2;
+		sprite(g, CIRCLE, cx - radius, cy - radius, size, size, color);
 	}
 
-	public static void ring(GuiGraphicsExtractor g, int cx, int cy, int radius, int thickness, int color) {
+	public static void glow(GuiGraphicsExtractor g, int cx, int cy, int radius, int color) {
 		if (radius <= 0) return;
-		int inner = Math.max(0, radius - Math.max(1, thickness));
-		for (int dy = -radius; dy <= radius; dy++) {
-			int half = (int) Math.sqrt(radius * radius - dy * dy);
-			if (Math.abs(dy) >= inner) {
-				g.fill(cx - half, cy + dy, cx + half + 1, cy + dy + 1, color);
-				continue;
-			}
-			int innerHalf = (int) Math.sqrt(inner * inner - dy * dy);
-			g.fill(cx - half, cy + dy, cx - innerHalf, cy + dy + 1, color);
-			g.fill(cx + innerHalf, cy + dy, cx + half + 1, cy + dy + 1, color);
-		}
-	}
-
-	public static void line(GuiGraphicsExtractor g, float x1, float y1, float x2, float y2, float thickness, int color) {
-		float dx = x2 - x1;
-		float dy = y2 - y1;
-		int steps = Math.max(1, (int) Math.ceil(Math.max(Math.abs(dx), Math.abs(dy))));
-		float radius = thickness / 2f;
-		for (int i = 0; i <= steps; i++) {
-			float t = i / (float) steps;
-			float x = x1 + dx * t;
-			float y = y1 + dy * t;
-			if (radius <= 0.5f) {
-				g.fill((int) x, (int) y, (int) x + 1, (int) y + 1, color);
-			} else {
-				int ix = Math.round(x);
-				int iy = Math.round(y);
-				roundedRect(g, ix - Math.round(radius), iy - Math.round(radius),
-						Math.max(1, Math.round(radius * 2f)), Math.max(1, Math.round(radius * 2f)),
-						Math.max(1, Math.round(radius)), color);
-			}
-		}
-	}
-
-	public static void triangleRight(GuiGraphicsExtractor g, int x, int y, int width, int height, int color) {
-		int half = height / 2;
-		for (int i = 0; i < width; i++) {
-			float progress = i / (float) Math.max(1, width - 1);
-			int reach = (int) (half * (1f - progress));
-			g.fill(x + i, y + half - reach, x + i + 1, y + half + reach + 1, color);
-		}
-	}
-
-	public static void triangleLeft(GuiGraphicsExtractor g, int x, int y, int width, int height, int color) {
-		int half = height / 2;
-		for (int i = 0; i < width; i++) {
-			float progress = i / (float) Math.max(1, width - 1);
-			int reach = (int) (half * progress);
-			g.fill(x + i, y + half - reach, x + i + 1, y + half + reach + 1, color);
-		}
-	}
-
-	public static void triangleDown(GuiGraphicsExtractor g, int x, int y, int width, int height, int color) {
-		int half = width / 2;
-		for (int i = 0; i < height; i++) {
-			float progress = i / (float) Math.max(1, height - 1);
-			int reach = (int) (half * (1f - progress));
-			g.fill(x + half - reach, y + i, x + half + reach + 1, y + i + 1, color);
-		}
+		int size = radius * 2;
+		sprite(g, GLOW, cx - radius, cy - radius, size, size, color);
 	}
 
 	public static void play(GuiGraphicsExtractor g, int x, int y, int size, int color) {
-		roundedRect(g, x, y + 1, Math.max(2, size / 5), size - 2, Math.max(1, size / 10), color);
-		triangleRight(g, x + size / 5 + 1, y + 1, size - size / 5 - 3, size - 2, color);
+		icon(g, PLAY, x, y, size, color);
 	}
 
 	public static void pause(GuiGraphicsExtractor g, int x, int y, int size, int color) {
-		int bar = Math.max(2, size / 4);
-		roundedRect(g, x + size / 5, y, bar, size, Math.max(1, bar / 2), color);
-		roundedRect(g, x + size - size / 5 - bar, y, bar, size, Math.max(1, bar / 2), color);
+		icon(g, PAUSE, x, y, size, color);
 	}
 
 	public static void next(GuiGraphicsExtractor g, int x, int y, int size, int color) {
-		triangleRight(g, x, y + 1, size - 4, size - 2, color);
-		roundedRect(g, x + size - 4, y, Math.max(2, size / 7), size, 1, color);
+		icon(g, NEXT, x, y, size, color);
 	}
 
 	public static void previous(GuiGraphicsExtractor g, int x, int y, int size, int color) {
-		roundedRect(g, x, y, Math.max(2, size / 7), size, 1, color);
-		triangleLeft(g, x + 3, y + 1, size - 4, size - 2, color);
+		icon(g, PREVIOUS, x, y, size, color);
 	}
 
 	public static void shuffle(GuiGraphicsExtractor g, int x, int y, int size, int color) {
-		float t = Math.max(1.4f, size / 10f);
-		float top = y + size * 0.23f;
-		float middle = y + size * 0.5f;
-		float bottom = y + size * 0.77f;
-		line(g, x + 1, top, x + size - 5, top, t, color);
-		line(g, x + 1, bottom, x + size - 5, bottom, t, color);
-		line(g, x + 1, middle, x + size * 0.55f, middle, t, color);
-		line(g, x + size * 0.55f, middle, x + size - 5, top, t, color);
-		triangleRight(g, x + size - 4, (int) top - size / 8, size / 4, size / 4, color);
-		triangleRight(g, x + size - 4, (int) bottom - size / 8, size / 4, size / 4, color);
+		icon(g, SHUFFLE, x, y, size, color);
 	}
 
 	public static void repeat(GuiGraphicsExtractor g, int x, int y, int size, int color) {
-		float t = Math.max(1.4f, size / 10f);
-		int top = y + size / 4;
-		int bottom = y + size - size / 4;
-		line(g, x + size / 5, top, x + size - size / 5, top, t, color);
-		line(g, x + size / 5, bottom, x + size - size / 5, bottom, t, color);
-		line(g, x + size / 5, top, x + size / 5, top + size / 5, t, color);
-		line(g, x + size - size / 5, bottom, x + size - size / 5, bottom - size / 5, t, color);
-		triangleRight(g, x + size - size / 4, top - size / 8, size / 4, size / 4, color);
-		triangleLeft(g, x + size / 4 - size / 4, bottom - size / 8, size / 4, size / 4, color);
+		icon(g, REPEAT, x, y, size, color);
 	}
 
 	public static void heart(GuiGraphicsExtractor g, int x, int y, int size, int color) {
-		int lobe = Math.max(2, size / 4);
-		int left = x + size / 2 - lobe;
-		int right = x + size / 2 + lobe;
-		int top = y + size / 3;
-		circle(g, left, top, lobe, color);
-		circle(g, right, top, lobe, color);
-		int half = size / 2;
-		for (int i = 0; i < size / 2 + 1; i++) {
-			float progress = i / (float) Math.max(1, size / 2);
-			int reach = (int) (half * (1f - progress));
-			g.fill(x + half - reach, top + i, x + half + reach + 1, top + i + 1, color);
-		}
+		icon(g, HEART, x, y, size, color);
 	}
 
 	public static void speaker(GuiGraphicsExtractor g, int x, int y, int size, int color) {
-		roundedRect(g, x + size / 8, y + size / 3, size / 4, size / 3, 1, color);
-		for (int i = 0; i < size / 3; i++) {
-			int h = size / 4 + i;
-			g.fill(x + size / 3 + i, y + size / 2 - h / 2, x + size / 3 + i + 1, y + size / 2 + h / 2, color);
-		}
-		if (size > 12) {
-			line(g, x + size * 0.7f, y + size * 0.36f, x + size * 0.8f, y + size * 0.5f, 1.4f, color);
-			line(g, x + size * 0.8f, y + size * 0.5f, x + size * 0.7f, y + size * 0.64f, 1.4f, color);
-		}
+		icon(g, SPEAKER, x, y, size, color);
 	}
 
 	public static void close(GuiGraphicsExtractor g, int x, int y, int size, int color) {
-		line(g, x + size * 0.28f, y + size * 0.28f, x + size * 0.72f, y + size * 0.72f, 1.8f, color);
-		line(g, x + size * 0.72f, y + size * 0.28f, x + size * 0.28f, y + size * 0.72f, 1.8f, color);
+		icon(g, CLOSE, x, y, size, color);
 	}
 
 	public static void back(GuiGraphicsExtractor g, int x, int y, int size, int color) {
-		line(g, x + size * 0.64f, y + size * 0.24f, x + size * 0.36f, y + size * 0.5f, 2f, color);
-		line(g, x + size * 0.36f, y + size * 0.5f, x + size * 0.64f, y + size * 0.76f, 2f, color);
+		icon(g, BACK, x, y, size, color);
 	}
 
 	public static void search(GuiGraphicsExtractor g, int x, int y, int size, int color) {
-		int cx = x + size / 2 - 1;
-		int cy = y + size / 2 - 1;
-		int radius = Math.max(3, size / 3);
-		ring(g, cx, cy, radius, Math.max(2, size / 8), color);
-		line(g, cx + radius * 0.7f, cy + radius * 0.7f, x + size, y + size, 2f, color);
+		icon(g, SEARCH, x, y, size, color);
 	}
 
 	public static void plus(GuiGraphicsExtractor g, int x, int y, int size, int color) {
-		int midX = x + size / 2;
-		int midY = y + size / 2;
-		line(g, midX, y + size * 0.22f, midX, y + size * 0.78f, 1.7f, color);
-		line(g, x + size * 0.22f, midY, x + size * 0.78f, midY, 1.7f, color);
+		icon(g, PLUS, x, y, size, color);
 	}
 
 	public static void chevron(GuiGraphicsExtractor g, int x, int y, int size, int color, boolean down) {
-		line(g, x + size * 0.25f, y + (down ? size * 0.4f : size * 0.6f),
-				x + size * 0.5f, y + (down ? size * 0.62f : size * 0.38f), 1.8f, color);
-		line(g, x + size * 0.5f, y + (down ? size * 0.62f : size * 0.38f),
-				x + size * 0.75f, y + (down ? size * 0.4f : size * 0.6f), 1.8f, color);
+		icon(g, down ? CHEVRON_DOWN : CHEVRON_UP, x, y, size, color);
+	}
+
+	public static void home(GuiGraphicsExtractor g, int x, int y, int size, int color) {
+		icon(g, HOME, x, y, size, color);
+	}
+
+	public static void library(GuiGraphicsExtractor g, int x, int y, int size, int color) {
+		icon(g, LIBRARY, x, y, size, color);
 	}
 
 	public static void queue(GuiGraphicsExtractor g, int x, int y, int size, int color) {
-		line(g, x + size * 0.28f, y + size * 0.3f, x + size * 0.74f, y + size * 0.3f, 1.5f, color);
-		line(g, x + size * 0.28f, y + size * 0.5f, x + size * 0.64f, y + size * 0.5f, 1.5f, color);
-		line(g, x + size * 0.28f, y + size * 0.7f, x + size * 0.54f, y + size * 0.7f, 1.5f, color);
-		int dotX = Math.round(x + size * 0.18f);
-		circle(g, dotX, Math.round(y + size * 0.3f), 1, color);
-		circle(g, dotX, Math.round(y + size * 0.5f), 1, color);
-		circle(g, dotX, Math.round(y + size * 0.7f), 1, color);
+		icon(g, QUEUE, x, y, size, color);
 	}
 
 	public static void gear(GuiGraphicsExtractor g, int x, int y, int size, int color) {
-		int cx = x + size / 2;
-		int cy = y + size / 2;
-		int outer = Math.max(3, size / 3);
-		for (int i = 0; i < 8; i++) {
-			double angle = Math.PI * 2 * i / 8.0;
-			int tx = (int) Math.round(cx + Math.cos(angle) * outer * 0.78);
-			int ty = (int) Math.round(cy + Math.sin(angle) * outer * 0.78);
-			circle(g, tx, ty, Math.max(1, size / 10), color);
-		}
-		ring(g, cx, cy, outer, Math.max(2, size / 7), color);
+		icon(g, GEAR, x, y, size, color);
 	}
 
 	public static void logo(GuiGraphicsExtractor g, int x, int y, int width, int height, int color) {
@@ -288,9 +227,10 @@ public final class Draw {
 		int bars = Math.max(8, width / 5);
 		int gap = 2;
 		int barWidth = Math.max(1, (width - gap * (bars - 1)) / bars);
+		int seedHash = seed.hashCode();
 		for (int i = 0; i < bars; i++) {
 			float t = i / (float) Math.max(1, bars - 1);
-			int hash = seed.hashCode() * 31 + i * 1837;
+			int hash = seedHash * 31 + i * 1837;
 			hash ^= hash >>> 13;
 			float noise = ((hash & 1023) / 1023f);
 			float baseline = 0.28f + noise * 0.72f;
@@ -300,7 +240,8 @@ public final class Draw {
 			}
 			int h = Math.max(2, Math.round(height * baseline));
 			int color = t <= progress ? accent : dim;
-			roundedRect(g, x + i * (barWidth + gap), y + (height - h) / 2, barWidth, h, Math.max(1, barWidth / 2), color);
+			int barX = x + i * (barWidth + gap);
+			g.fill(barX, y + (height - h) / 2, barX + barWidth, y + (height + h) / 2, color);
 		}
 	}
 
@@ -312,19 +253,32 @@ public final class Draw {
 	}
 
 	public static void art(GuiGraphicsExtractor g, Identifier texture, int size, int x, int y) {
-		g.blit(net.minecraft.client.renderer.RenderPipelines.GUI_TEXTURED, texture, x, y, 0f, 0f, size, size, size, size);
+		art(g, texture, size, x, y, 0xFFFFFFFF);
+	}
+
+	public static void art(GuiGraphicsExtractor g, Identifier texture, int size, int x, int y, int color) {
+		g.blit(RenderPipelines.GUI_TEXTURED, texture, x, y, 0f, 0f, size, size, size, size, color);
 	}
 
 	public static void artPlaceholder(GuiGraphicsExtractor g, int x, int y, int size, int radius, Palette palette) {
-		roundedRect(g, x, y, size, size, radius, Palette.shade(palette.deep(), 1.2f));
+		artPlaceholder(g, x, y, size, radius, palette, 1f);
+	}
+
+	public static void artPlaceholder(GuiGraphicsExtractor g, int x, int y, int size, int radius, Palette palette,
+									  float opacity) {
+		roundedRect(g, x, y, size, size, radius, mulAlpha(Palette.shade(palette.deep(), 1.2f), opacity));
 		int bars = Math.max(3, size / 18);
 		int barWidth = Math.max(2, size / (bars * 2));
 		for (int i = 0; i < bars; i++) {
 			int h = (int) (size * (0.16f + ((i * 37) % 11) / 28f));
 			roundedRect(g, x + size / 2 - (bars * (barWidth + 3)) / 2 + i * (barWidth + 3),
 					y + size / 2 - h / 2, barWidth, h, barWidth / 2,
-					Palette.alpha(palette.accent(), 0.35f + i * 0.06f));
+					Palette.alpha(palette.accent(), (0.35f + i * 0.06f) * opacity));
 		}
+	}
+
+	public static int mulAlpha(int color, float opacity) {
+		return Palette.alpha(color, (ARGB.alpha(color) / 255f) * Mth.clamp(opacity, 0f, 1f));
 	}
 
 	public static void text(GuiGraphicsExtractor g, Font font, String text, int x, int y, int color) {
@@ -358,11 +312,52 @@ public final class Draw {
 
 	public static String time(long millis) {
 		long seconds = Math.max(0L, millis / 1000L);
-		return (seconds / 60) + ":" + String.format("%02d", seconds % 60);
+		long minute = seconds / 60L;
+		long second = seconds % 60L;
+		return minute + ":" + (second < 10L ? "0" : "") + second;
 	}
 
 	public static void shadow(GuiGraphicsExtractor g, int x, int y, int width, int height, int radius) {
-		roundedRect(g, x - 8, y + 5, width + 16, height + 16, radius + 8, 0x33000000);
-		roundedRect(g, x - 3, y + 8, width + 6, height + 12, radius + 4, 0x26000000);
+		shadow(g, x, y, width, height, radius, 1f);
+	}
+
+	public static void shadow(GuiGraphicsExtractor g, int x, int y, int width, int height, int radius, float opacity) {
+		roundedRect(g, x - 8, y + 5, width + 16, height + 16, radius + 8, mulAlpha(0x33000000, opacity));
+		roundedRect(g, x - 3, y + 8, width + 6, height + 12, radius + 4, mulAlpha(0x26000000, opacity));
+	}
+
+	private static void icon(GuiGraphicsExtractor g, Identifier texture, int x, int y, int size, int color) {
+		if (size <= 0) return;
+		sprite(g, texture, x, y, size, size, color);
+	}
+
+	private static void sprite(GuiGraphicsExtractor g, Identifier texture, int x, int y, int width, int height, int color) {
+		if (width <= 0 || height <= 0) return;
+		g.blit(RenderPipelines.GUI_TEXTURED, texture, x, y, 0f, 0f, width, height, width, height, color);
+	}
+
+	private static int inset(int row, int height, int radius) {
+		if (row < radius) {
+			int dy = radius - row;
+			return radius - (int) Math.sqrt(Math.max(0, radius * radius - dy * dy));
+		}
+		if (row >= height - radius) {
+			int dy = row - (height - radius - 1);
+			return radius - (int) Math.sqrt(Math.max(0, radius * radius - dy * dy));
+		}
+		return 0;
+	}
+
+	private static int rowColor(int row, int height, int top, int bottom) {
+		if (top == bottom || height <= 1) return top;
+		return ARGB.srgbLerp(row / (float) (height - 1), top, bottom);
+	}
+
+	private static Identifier texture(String name) {
+		return Identifier.fromNamespaceAndPath(MOD_ID, "textures/gui/" + name + ".png");
+	}
+
+	private static Identifier icon(String name) {
+		return Identifier.fromNamespaceAndPath(MOD_ID, "textures/gui/icons/" + name + ".png");
 	}
 }

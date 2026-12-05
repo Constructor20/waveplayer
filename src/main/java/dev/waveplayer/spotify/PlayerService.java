@@ -8,6 +8,8 @@ import dev.waveplayer.config.WaveConfig;
 import dev.waveplayer.lyrics.LyricsService;
 import net.minecraft.client.Minecraft;
 import net.minecraft.util.Util;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -20,6 +22,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 public final class PlayerService {
+	private static final Logger LOGGER = LoggerFactory.getLogger("waveplayer");
 	private final WaveConfig config;
 	private final SpotifyApi api;
 	private final SpotifyAuth auth = new SpotifyAuth();
@@ -35,9 +38,11 @@ public final class PlayerService {
 		return thread;
 	});
 	private final Set<String> savedChecks = ConcurrentHashMap.newKeySet();
+	private final AtomicInteger savedRevision = new AtomicInteger();
 
 	private volatile State state = State.DISCONNECTED;
 	private volatile String message = "";
+	private volatile long messageUntil;
 	private volatile Playback playback = Playback.EMPTY;
 	private volatile List<Track> queue = List.of();
 	private volatile boolean queueDirty;
@@ -54,8 +59,8 @@ public final class PlayerService {
 	private volatile String devicesMessage = "";
 	private volatile String savedUri = "";
 	private volatile boolean savedValue;
+	private volatile String accountId = "";
 	private volatile int lastVolume = 50;
-	private volatile int pollCount;
 
 	public PlayerService(WaveConfig config) {
 		this.config = config;
@@ -103,22 +108,20 @@ public final class PlayerService {
 			if (track.uri().equals(savedUri)) {
 				parsed = withSaved(parsed, savedValue);
 			} else {
-				savedUri = track.uri();
-				savedValue = false;
 				parsed = withSaved(parsed, false);
 				checkSaved(track);
 			}
 			Playback previous = playback;
 			playback = parsed;
-			if (!previous.track().key().equals(track.key())) {
+			boolean trackChanged = !previous.track().key().equals(track.key());
+			if (trackChanged) {
 				lyrics.load(track);
 			}
 			if (parsed.volume() > 0) lastVolume = parsed.volume();
 			state = State.CONNECTED;
-			message = "";
-			pollCount++;
+			if (Util.getMillis() >= messageUntil) message = "";
 			nextPollAt = Util.getMillis() + 2_000L;
-			if ((queueDirty || pollCount % 3 == 0) && Util.getMillis() - lastQueuePoll > 4_000L) {
+			if (queueDirty || trackChanged || Util.getMillis() - lastQueuePoll > 6_000L) {
 				queueDirty = false;
 				loadQueue();
 			}
@@ -176,13 +179,17 @@ public final class PlayerService {
 
 	private void checkSaved(Track track) {
 		if (track.uri().isBlank() || !savedChecks.add(track.uri())) return;
+		int revision = savedRevision.get();
 		actions.execute(() -> {
 			try {
-				JsonElement element = api.getElement("/me/library/contains?uris=" + SpotifyApi.enc(track.uri()));
+				String path = track.episode()
+						? "/me/episodes/contains?ids=" + SpotifyApi.enc(track.id())
+						: "/me/library/contains?uris=" + SpotifyApi.enc(track.uri());
+				JsonElement element = api.getElement(path);
 				if (element != null && element.isJsonArray()) {
 					JsonArray array = element.getAsJsonArray();
 					boolean saved = array.size() > 0 && array.get(0).getAsBoolean();
-					if (track.uri().equals(playback.track().uri())) {
+					if (revision == savedRevision.get() && track.uri().equals(playback.track().uri())) {
 						savedUri = track.uri();
 						savedValue = saved;
 						playback = withSaved(playback, saved);
@@ -221,9 +228,15 @@ public final class PlayerService {
 		actions.execute(() -> {
 			try {
 				JsonObject me = api.get("/me");
-				if (me != null && me.has("display_name")) {
-					config.accountName = me.get("display_name").getAsString();
-					config.save();
+				if (me == null) return;
+				String id = string(me, "id");
+				if (!id.isBlank()) accountId = id;
+				if (me.has("display_name")) {
+					String name = me.get("display_name").getAsString();
+					if (!name.equals(config.accountName)) {
+						config.accountName = name;
+						config.save();
+					}
 				}
 			} catch (Exception ignored) {
 			}
@@ -246,7 +259,6 @@ public final class PlayerService {
 				state = State.CONNECTED;
 				message = "Connected.";
 				nextPollAt = 0L;
-				pollCount = 0;
 				refreshSoon(300);
 			});
 		});
@@ -304,7 +316,7 @@ public final class PlayerService {
 		action(() -> {
 			try {
 				JsonObject json = api.get("/search?q=" + SpotifyApi.enc(q)
-						+ "&type=track,album,artist,playlist&limit=8");
+						+ "&type=track,episode,album,artist,playlist,show&limit=10");
 				SearchResults results = SearchResults.fromJson(q, json);
 				if (version != searchVersion.get()) return;
 				searchResults = results;
@@ -328,24 +340,313 @@ public final class PlayerService {
 	}
 
 	public void playUri(String uri, boolean context) {
-		if (uri == null || uri.isBlank()) return;
+		play(context ? uri : "", context ? "" : null, context ? null : uri);
+	}
+
+	public void playContextAt(String contextUri, String trackUri) {
+		play(contextUri, trackUri, null);
+	}
+
+	public void playUris(List<String> uris, int startIndex) {
+		if (uris == null || uris.isEmpty()) return;
+		int requested = Math.max(0, Math.min(startIndex, uris.size() - 1));
+		List<String> playable = new ArrayList<>();
+		int start = 0;
+		boolean foundStart = false;
+		for (int i = 0; i < uris.size(); i++) {
+			String uri = uris.get(i);
+			if (!playableUri(uri)) continue;
+			if (i == requested) {
+				start = playable.size();
+				foundStart = true;
+			}
+			playable.add(uri);
+		}
+		if (playable.isEmpty()) {
+			message = "No playable Spotify tracks in this selection.";
+			messageUntil = Util.getMillis() + 6_000L;
+			LOGGER.warn("Playback skipped: {} requested URIs, none are Spotify tracks/episodes", uris.size());
+			return;
+		}
+		if (!foundStart) {
+			int before = 0;
+			for (int i = 0; i < requested; i++) {
+				if (playableUri(uris.get(i))) before++;
+			}
+			start = Math.min(before, playable.size() - 1);
+		}
+		if (playable.size() < uris.size()) {
+			LOGGER.info("Playback skipped {} unplayable URIs (local or unsupported)", uris.size() - playable.size());
+		}
+		int from = Math.max(0, Math.min(start - 50, playable.size() - 100));
+		int to = Math.min(playable.size(), from + 100);
+		play("", "", null, playable.subList(from, to), start - from);
+	}
+
+	public void playLiked(List<String> uris, int startIndex) {
+		if (uris == null || uris.isEmpty()) return;
+		int requested = Math.max(0, Math.min(startIndex, uris.size() - 1));
+		List<String> playable = new ArrayList<>();
+		int start = 0;
+		boolean foundStart = false;
+		for (int i = 0; i < uris.size(); i++) {
+			String uri = uris.get(i);
+			if (!playableUri(uri)) continue;
+			if (i == requested) {
+				start = playable.size();
+				foundStart = true;
+			}
+			playable.add(uri);
+		}
+		if (playable.isEmpty()) {
+			message = "No playable Spotify tracks in your liked songs.";
+			messageUntil = Util.getMillis() + 6_000L;
+			return;
+		}
+		if (!foundStart) {
+			int before = 0;
+			for (int i = 0; i < requested; i++) {
+				if (playableUri(uris.get(i))) before++;
+			}
+			start = Math.min(before, playable.size() - 1);
+		}
+		int from = Math.max(0, Math.min(start - 50, playable.size() - 100));
+		int to = Math.min(playable.size(), from + 100);
+		List<String> selection = List.copyOf(playable.subList(from, to));
+		int position = start - from;
+		String selectedUri = selection.get(position);
 		action(() -> {
+			String id = userId();
+			if (!id.isBlank()) {
+				for (String context : List.of("spotify:user:" + id + ":collection", "spotify:collection:tracks")) {
+					try {
+						JsonObject body = new JsonObject();
+						body.addProperty("context_uri", context);
+						JsonObject offset = new JsonObject();
+						offset.addProperty("uri", selectedUri);
+						body.add("offset", offset);
+						sendPlay(body);
+						LOGGER.info("Liked Songs playing from collection context {}", context);
+						message = "";
+						messageUntil = 0L;
+						queueDirty = true;
+						lastQueuePoll = 0L;
+						refreshSoon(400);
+						return;
+					} catch (SpotifyApi.ApiException e) {
+						LOGGER.info("Liked Songs context {} rejected (status={})", context, e.status());
+						if (e.status() != 400) break;
+					} catch (Exception e) {
+						LOGGER.info("Liked Songs context {} failed: {}", context, e.getMessage());
+						break;
+					}
+				}
+			}
 			try {
 				JsonObject body = new JsonObject();
-				if (context) {
-					body.addProperty("context_uri", uri);
-				} else {
-					JsonArray uris = new JsonArray();
-					uris.add(uri);
-					body.add("uris", uris);
-				}
-				api.put("/me/player/play", body.toString());
+				JsonArray array = new JsonArray();
+				for (String uri : selection) array.add(uri);
+				body.add("uris", array);
+				JsonObject offset = new JsonObject();
+				offset.addProperty("position", position);
+				body.add("offset", offset);
+				sendPlay(body);
+				LOGGER.info("Liked Songs playing from {} loaded URIs", selection.size());
 				message = "";
+				messageUntil = 0L;
+				queueDirty = true;
+				lastQueuePoll = 0L;
 			} catch (Exception e) {
 				message = friendly(e);
+				messageUntil = Util.getMillis() + 6_000L;
+				int status = e instanceof SpotifyApi.ApiException apiException ? apiException.status() : -1;
+				LOGGER.warn("Liked Songs playback failed (status={}, {} uris): {}", status, selection.size(), message);
 			}
 			refreshSoon(400);
 		});
+	}
+
+	public void playShow(String showUri) {
+		if (showUri == null || !showUri.startsWith("spotify:show:")) {
+			playUri(showUri, true);
+			return;
+		}
+		action(() -> {
+			try {
+				JsonObject body = new JsonObject();
+				body.addProperty("context_uri", showUri);
+				sendPlay(body);
+				playbackStarted();
+			} catch (SpotifyApi.ApiException e) {
+				if (e.status() != 400) {
+					message = friendly(e);
+					messageUntil = Util.getMillis() + 6_000L;
+					LOGGER.warn("Podcast show playback failed (status={}): {}", e.status(), message);
+					refreshSoon(400);
+					return;
+				}
+				try {
+					String id = showUri.substring("spotify:show:".length());
+					JsonObject json = api.get("/shows/" + SpotifyApi.enc(id)
+							+ "/episodes?limit=50&offset=0");
+					JsonArray array = new JsonArray();
+					JsonElement items = json == null ? null : json.get("items");
+					if (items != null && items.isJsonArray()) {
+						for (JsonElement element : items.getAsJsonArray()) {
+							if (!element.isJsonObject()) continue;
+							Track episode = Track.fromJson(element.getAsJsonObject());
+							if (playableUri(episode.uri())) array.add(episode.uri());
+						}
+					}
+					if (array.isEmpty()) throw e;
+					JsonObject fallback = new JsonObject();
+					fallback.add("uris", array);
+					JsonObject offset = new JsonObject();
+					offset.addProperty("position", 0);
+					fallback.add("offset", offset);
+					sendPlay(fallback);
+					LOGGER.info("Podcast show context rejected; playing {} loaded episodes", array.size());
+					playbackStarted();
+				} catch (Exception fallbackError) {
+					message = friendly(fallbackError);
+					messageUntil = Util.getMillis() + 6_000L;
+					LOGGER.warn("Podcast show fallback failed: {}", message);
+					refreshSoon(400);
+				}
+			} catch (Exception e) {
+				message = friendly(e);
+				messageUntil = Util.getMillis() + 6_000L;
+				LOGGER.warn("Podcast show playback failed: {}", message);
+				refreshSoon(400);
+			}
+		});
+	}
+
+	private void playbackStarted() {
+		message = "";
+		messageUntil = 0L;
+		queueDirty = true;
+		lastQueuePoll = 0L;
+		refreshSoon(400);
+	}
+
+	private String userId() {
+		String cached = accountId;
+		if (!cached.isBlank()) return cached;
+		try {
+			JsonObject me = api.get("/me");
+			String id = string(me, "id");
+			if (!id.isBlank()) accountId = id;
+			return id;
+		} catch (Exception e) {
+			LOGGER.info("Could not resolve Spotify user id for Liked Songs context: {}", e.getMessage());
+			return "";
+		}
+	}
+
+	private static boolean playableUri(String uri) {
+		return uri != null && (uri.startsWith("spotify:track:") || uri.startsWith("spotify:episode:"));
+	}
+
+	private void play(String contextUri, String offsetUri, String singleUri) {
+		play(contextUri, offsetUri, singleUri, null, -1);
+	}
+
+	private void play(String contextUri, String offsetUri, String singleUri, List<String> uris, int position) {
+		if ((contextUri == null || contextUri.isBlank()) && (uris == null || uris.isEmpty())
+				&& (singleUri == null || singleUri.isBlank())) return;
+		action(() -> {
+			try {
+				JsonObject body = new JsonObject();
+				if (contextUri != null && !contextUri.isBlank()) {
+					body.addProperty("context_uri", contextUri);
+				} else if (uris != null && !uris.isEmpty()) {
+					JsonArray array = new JsonArray();
+					for (String value : uris) {
+						if (playableUri(value)) array.add(value);
+					}
+					if (array.isEmpty()) {
+						message = "No playable Spotify tracks in this selection.";
+						messageUntil = Util.getMillis() + 6_000L;
+						return;
+					}
+					body.add("uris", array);
+				} else {
+					if (!playableUri(singleUri)) {
+						message = "This item can't be played through the Spotify API.";
+						messageUntil = Util.getMillis() + 6_000L;
+						return;
+					}
+					JsonArray array = new JsonArray();
+					array.add(singleUri);
+					body.add("uris", array);
+				}
+				if (offsetUri != null && !offsetUri.isBlank()) {
+					JsonObject offset = new JsonObject();
+					offset.addProperty("uri", offsetUri);
+					body.add("offset", offset);
+				} else if (position >= 0) {
+					JsonObject offset = new JsonObject();
+					offset.addProperty("position", position);
+					body.add("offset", offset);
+				}
+				try {
+					sendPlay(body);
+				} catch (SpotifyApi.ApiException e) {
+					if (e.status() != 400 || uris == null || uris.size() < 2 || position < 0
+							|| position >= uris.size() || !playableUri(uris.get(position))) throw e;
+					LOGGER.warn("Bulk playback rejected ({}); retrying selected track only", e.getMessage());
+					JsonObject fallback = new JsonObject();
+					JsonArray one = new JsonArray();
+					one.add(uris.get(position));
+					fallback.add("uris", one);
+					sendPlay(fallback);
+				}
+				message = "";
+				messageUntil = 0L;
+				queueDirty = true;
+				lastQueuePoll = 0L;
+			} catch (Exception e) {
+				message = friendly(e);
+				messageUntil = Util.getMillis() + 6_000L;
+				int status = e instanceof SpotifyApi.ApiException apiException ? apiException.status() : -1;
+				LOGGER.warn("Playback failed (status={}, {} uris, context={}): {}", status,
+						uris == null ? 0 : uris.size(), contextUri, message);
+			}
+			refreshSoon(400);
+		});
+	}
+
+	private void sendPlay(JsonObject body) throws Exception {
+		try {
+			api.put("/me/player/play", body.toString());
+		} catch (SpotifyApi.ApiException e) {
+			if (e.status() != 404) throw e;
+			String deviceId = firstDeviceId();
+			if (deviceId.isBlank()) throw e;
+			LOGGER.info("Playback retry on device {}", deviceId);
+			api.put("/me/player/play?device_id=" + SpotifyApi.enc(deviceId), body.toString());
+		}
+	}
+
+	private String firstDeviceId() throws Exception {
+		JsonObject json = api.get("/me/player/devices");
+		JsonElement devicesElement = json == null ? null : json.get("devices");
+		if (devicesElement == null || !devicesElement.isJsonArray()) return "";
+		String fallback = "";
+		for (JsonElement element : devicesElement.getAsJsonArray()) {
+			if (!element.isJsonObject()) continue;
+			JsonObject device = element.getAsJsonObject();
+			String id = string(device, "id");
+			if (id.isBlank()) continue;
+			if (device.has("is_restricted") && device.get("is_restricted").isJsonPrimitive()
+					&& device.get("is_restricted").getAsBoolean()) continue;
+			boolean active = device.has("is_active") && device.get("is_active").isJsonPrimitive()
+					&& device.get("is_active").getAsBoolean();
+			if (active) return id;
+			if (fallback.isBlank()) fallback = id;
+		}
+		return fallback;
 	}
 
 	public void addToQueue(String uri) {
@@ -448,6 +749,7 @@ public final class PlayerService {
 	}
 
 	public void next() {
+		queueDirty = true;
 		action(() -> {
 			try {
 				api.post("/me/player/next", null);
@@ -459,6 +761,7 @@ public final class PlayerService {
 	}
 
 	public void previous() {
+		queueDirty = true;
 		action(() -> {
 			try {
 				api.post("/me/player/previous", null);
@@ -550,17 +853,32 @@ public final class PlayerService {
 	public void toggleLike() {
 		Playback now = playback;
 		if (!now.hasTrack()) return;
-		boolean target = !now.saved();
+		String uri = now.track().uri();
+		boolean previous = now.saved();
+		boolean target = !previous;
+		savedRevision.incrementAndGet();
 		playback = withSaved(now, target);
 		savedValue = target;
-		savedUri = now.track().uri();
+		savedUri = uri;
 		action(() -> {
 			try {
-				String uri = SpotifyApi.enc(now.track().uri());
-				if (target) api.put("/me/library?uris=" + uri, null);
-				else api.delete("/me/library?uris=" + uri);
+				if (now.track().episode()) {
+					String encoded = SpotifyApi.enc(now.track().id());
+					if (target) api.put("/me/episodes?ids=" + encoded, null);
+					else api.delete("/me/episodes?ids=" + encoded);
+				} else {
+					String encoded = SpotifyApi.enc(uri);
+					if (target) api.put("/me/library?uris=" + encoded, null);
+					else api.delete("/me/library?uris=" + encoded);
+				}
 			} catch (Exception e) {
+				if (uri.equals(playback.track().uri())) {
+					savedValue = previous;
+					savedUri = uri;
+					playback = withSaved(playback, previous);
+				}
 				message = friendly(e);
+				messageUntil = Util.getMillis() + 6_000L;
 			}
 		});
 	}

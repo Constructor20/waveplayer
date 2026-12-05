@@ -1,0 +1,1276 @@
+package dev.waveplayer.ui;
+
+import com.mojang.blaze3d.platform.InputConstants;
+import dev.waveplayer.WavePlayerClient;
+import dev.waveplayer.input.WaveKeys;
+import dev.waveplayer.media.ArtCache;
+import dev.waveplayer.media.Palette;
+import dev.waveplayer.spotify.LibraryCollection;
+import dev.waveplayer.spotify.LibraryItem;
+import dev.waveplayer.spotify.Playback;
+import dev.waveplayer.spotify.PlayerService;
+import dev.waveplayer.spotify.Track;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.input.KeyEvent;
+import net.minecraft.client.input.MouseButtonEvent;
+import net.minecraft.network.chat.Component;
+import net.minecraft.util.Mth;
+import net.minecraft.util.Util;
+
+import java.time.LocalTime;
+import java.util.ArrayList;
+import java.util.List;
+
+public final class SpotifyAppScreen extends Screen {
+	private static final int SPOTIFY = 0xFF1ED760;
+	private static final int PLAY_DARK = 0xFF07140B;
+	private static final int TEXT = 0xF2FFFFFF;
+	private static final int MUTED = 0x8CFFFFFF;
+	private static final int FAINT = 0x4DFFFFFF;
+	private final List<Hit> hits = new ArrayList<>();
+	private final List<LibraryItem> itemScratch = new ArrayList<>();
+	private Page page = Page.HOME;
+	private int filter;
+	private int scroll;
+	private int maxScroll;
+	private boolean sawToken;
+	private boolean draggingVolume;
+	private boolean contentHits;
+	private int dragVolume = -1;
+	private int mainX;
+	private int mainY;
+	private int mainW;
+	private int mainH;
+	private int contentX;
+	private int contentTop;
+	private int contentW;
+	private int contentBottom;
+	private int volumeX1;
+	private int volumeX2;
+	private int volumeY1;
+	private int volumeY2;
+	private String lastMessage = "";
+	private String notice = "";
+	private long noticeUntil;
+
+	public SpotifyAppScreen() {
+		super(Component.literal("Spotify"));
+	}
+
+	@Override
+	public boolean isPauseScreen() {
+		return false;
+	}
+
+	@Override
+	public boolean shouldCloseOnEsc() {
+		return true;
+	}
+
+	@Override
+	public void onClose() {
+		WavePlayerClient.CONFIG.save();
+		Minecraft.getInstance().gui.setScreen(null);
+	}
+
+	@Override
+	public void extractRenderState(GuiGraphicsExtractor g, int mouseX, int mouseY, float delta) {
+		Minecraft client = Minecraft.getInstance();
+		PlayerService player = WavePlayerClient.PLAYER;
+		Playback playback = player.playback();
+		ArtCache.Art art = WavePlayerClient.ART.get(playback.track().artUrl());
+		Palette palette = art == null ? Palette.FALLBACK : art.palette();
+		int width = g.guiWidth();
+		int height = g.guiHeight();
+		hits.clear();
+
+		g.fillGradient(0, 0, width, height, 0xFF141419, 0xFF070709);
+		Draw.glow(g, width - 40, -70, 280, Palette.alpha(palette.accent(), 0.10f));
+		Draw.glow(g, -80, height + 30, 240, 0x10FFFFFF);
+
+		boolean token = WavePlayerClient.CONFIG.hasToken();
+		if (token && !sawToken) WavePlayerClient.BROWSE.load(true);
+		sawToken = token;
+		if (!token) {
+			drawDisconnected(g, client, width, height, mouseX, mouseY);
+			return;
+		}
+		WavePlayerClient.BROWSE.ensureLoaded();
+
+		int barHeight = height < 380 ? 68 : 78;
+		int sidebarWidth = width < 560 ? 58 : Mth.clamp(width / 5, 168, 224);
+		mainX = sidebarWidth + 6;
+		mainY = 6;
+		mainW = Math.max(140, width - mainX - 6);
+		mainH = Math.max(120, height - barHeight - mainY - 5);
+
+		drawSidebar(g, client, player, playback, sidebarWidth, width, height, barHeight, mouseX, mouseY);
+		drawMain(g, client, player, playback, palette, mouseX, mouseY);
+		drawPlayerBar(g, client, player, playback, art, palette, width, height, barHeight, mouseX, mouseY);
+		drawNotice(g, client, player, width, height, barHeight);
+	}
+
+	private void drawNotice(GuiGraphicsExtractor g, Minecraft client, PlayerService player, int width, int height,
+							int barHeight) {
+		String message = player.message();
+		if (!message.isBlank() && !message.equals(lastMessage)) {
+			notice = message;
+			noticeUntil = Util.getMillis() + 6_000L;
+		}
+		lastMessage = message.isBlank() ? "" : message;
+		if (notice.isBlank() || Util.getMillis() >= noticeUntil) return;
+
+		String text = Draw.fit(client.font, notice, Math.min(500, width - 40));
+		int noticeWidth = client.font.width(text) + 28;
+		int x = (width - noticeWidth) / 2;
+		int y = height - barHeight - 34;
+		Draw.roundedGradient(g, x, y, noticeWidth, 26, 12, 0xF2202027, 0xF2101014);
+		Draw.centered(g, client.font, text, x + noticeWidth / 2, y + 9, 0xFFFFD7D7);
+	}
+
+	private void drawDisconnected(GuiGraphicsExtractor g, Minecraft client, int width, int height,
+							  int mouseX, int mouseY) {
+		int panelWidth = Math.min(470, width - 36);
+		int panelHeight = Math.min(360, height - 32);
+		int x = (width - panelWidth) / 2;
+		int y = (height - panelHeight) / 2;
+		boolean running = WavePlayerClient.PLAYER.auth().isRunning();
+		boolean configured = WavePlayerClient.CONFIG.clientId != null
+				&& !WavePlayerClient.CONFIG.clientId.isBlank();
+
+		Draw.shadow(g, x, y, panelWidth, panelHeight, 22);
+		Draw.roundedGradient(g, x, y, panelWidth, panelHeight, 22, 0xFA191919, 0xFA090909);
+		g.fillGradient(x + 1, y + 1, x + panelWidth - 1, y + 110, 0x1A1ED760, 0x00000000);
+
+		Draw.logo(g, x + 30, y + 30, 28, 20, SPOTIFY);
+		Draw.scaledText(g, client.font, "Spotify", x + 66, y + 26, 1.55f, TEXT, false);
+		Draw.text(g, client.font, "WAVE PLAYER", x + 67, y + 47, SPOTIFY);
+
+		String heading = configured ? "Log in to Spotify" : "Set up Spotify";
+		Draw.scaledText(g, client.font, heading, x + 30, y + 82, 1.75f, TEXT, false);
+		String subtitle = configured
+				? "Use your Spotify account to browse your music."
+				: "Add your Spotify app Client ID once, then log in with your account.";
+		Draw.text(g, client.font, Draw.fit(client.font, subtitle, panelWidth - 60),
+				x + 30, y + 110, MUTED);
+
+		int buttonWidth = panelWidth - 60;
+		int buttonX = x + 30;
+		int buttonY = y + 144;
+		String buttonLabel = running ? "CANCEL" : configured ? "LOG IN WITH SPOTIFY" : "SET UP SPOTIFY";
+		boolean hover = inside(mouseX, mouseY, buttonX, buttonY, buttonWidth, 42);
+		int buttonColor = running ? 0x24FFFFFF : hover ? 0xFF3BEA79 : SPOTIFY;
+		Draw.roundedRect(g, buttonX, buttonY, buttonWidth, 42, 21, buttonColor);
+		if (configured && !running) Draw.logo(g, buttonX + 18, buttonY + 12, 18, 18, PLAY_DARK);
+		Draw.centered(g, client.font, buttonLabel, buttonX + buttonWidth / 2 + (configured && !running ? 8 : 0),
+				buttonY + 17, running ? 0xCCFFFFFF : PLAY_DARK);
+		addHit(buttonX, buttonY, buttonWidth, 42, () -> {
+			if (running) {
+				WavePlayerClient.PLAYER.cancelLogin();
+			} else if (configured) {
+				WavePlayerClient.PLAYER.connect(WavePlayerClient.CONFIG.clientId);
+			} else {
+				openSettings(false);
+			}
+		});
+
+		int linkY = buttonY + 56;
+		boolean linkHover = inside(mouseX, mouseY, buttonX, linkY, buttonWidth, 20);
+		Draw.centered(g, client.font, configured ? "Change Client ID or use another account"
+				: "How to create a Spotify app", buttonX + buttonWidth / 2, linkY, linkHover ? TEXT : FAINT);
+		addHit(buttonX, linkY - 4, buttonWidth, 24, () -> openSettings(false));
+
+		String note = WavePlayerClient.PLAYER.message();
+		if (!note.isBlank()) {
+			int color = WavePlayerClient.PLAYER.state() == PlayerService.State.ERROR ? 0xFFFF8A9A : 0x99FFFFFF;
+			Draw.centered(g, client.font, Draw.fit(client.font, note, panelWidth - 60),
+					buttonX + buttonWidth / 2, y + 226, color);
+		} else if (running) {
+			String dots = ".".repeat((int) ((Util.getMillis() / 420L) % 4));
+			Draw.centered(g, client.font, "Waiting for your browser" + dots,
+					buttonX + buttonWidth / 2, y + 226, SPOTIFY);
+		} else {
+			Draw.centered(g, client.font, "Your Client ID stays on this computer. No password is stored.",
+					buttonX + buttonWidth / 2, y + 226, FAINT);
+		}
+
+		g.fill(x + 30, y + 252, x + panelWidth - 30, y + 253, 0x1FFFFFFF);
+		Draw.centered(g, client.font, "Playback needs Spotify Premium and an open Spotify device.",
+				x + panelWidth / 2, y + 266, MUTED);
+		Draw.centered(g, client.font, "Not affiliated with Spotify.", x + panelWidth / 2, y + 282, FAINT);
+
+		Draw.centered(g, client.font, "Esc to close", x + panelWidth / 2, y + panelHeight - 24, FAINT);
+	}
+
+	private void drawSidebar(GuiGraphicsExtractor g, Minecraft client, PlayerService player, Playback playback,
+							 int sidebarWidth, int width, int height, int barHeight, int mouseX, int mouseY) {
+		if (sidebarWidth < 100) {
+			drawCompactSidebar(g, client, sidebarWidth, height, barHeight, mouseX, mouseY);
+			return;
+		}
+		int x = 6;
+		int y = 6;
+		int w = sidebarWidth - 2;
+		int h = height - barHeight - 11;
+		Draw.roundedGradient(g, x, y, w, h, 14, 0xF21A1A1F, 0xF20C0C0F);
+		Draw.logo(g, x + 14, y + 14, 24, 24, SPOTIFY);
+		Draw.scaledText(g, client.font, "Spotify", x + 47, y + 11, 1.32f, TEXT, false);
+		Draw.text(g, client.font, "WAVE PLAYER", x + 48, y + 29, SPOTIFY);
+
+		int navY = y + 50;
+		navButton(g, client, "Home", 0, page == Page.HOME, false, x + 8, navY, w - 16,
+				mouseX, mouseY, () -> {
+					page = Page.HOME;
+					scroll = 0;
+				});
+		navButton(g, client, "Search", 3, false, false, x + 8, navY + 30, w - 16,
+				mouseX, mouseY, this::openSearch);
+		navButton(g, client, "Your Library", 1, page == Page.LIBRARY, false, x + 8, navY + 60, w - 16,
+				mouseX, mouseY, () -> {
+					page = Page.LIBRARY;
+					scroll = 0;
+					WavePlayerClient.BROWSE.load(true);
+				});
+
+		int listTop = navY + 104;
+		int bottom = y + h - 94;
+		Draw.text(g, client.font, "YOUR LIBRARY", x + 18, listTop - 20, FAINT);
+		List<LibraryItem> playlists = WavePlayerClient.BROWSE.playlists();
+		int shortcutCount = 1 + playlists.size();
+		int available = Math.max(0, (bottom - listTop) / 24);
+		for (int i = 0; i < Math.min(shortcutCount, available); i++) {
+			LibraryItem item = i == 0 ? WavePlayerClient.BROWSE.likedItem() : playlists.get(i - 1);
+			int rowY = listTop + i * 24;
+			boolean hover = inside(mouseX, mouseY, x + 8, rowY, w - 16, 22);
+			if (hover) Draw.roundedRect(g, x + 8, rowY, w - 16, 22, 6, 0x20FFFFFF);
+			boolean liked = item.kind() == LibraryItem.Kind.LIKED;
+			drawCover(g, item.artUrl(), 18, x + 12, rowY + 2, 4, Palette.FALLBACK, liked);
+			String label = Draw.fit(client.font, item.name(), w - 54);
+			Draw.text(g, client.font, label, x + 36, rowY + 7, hover ? TEXT : 0xB8FFFFFF);
+			addHit(x + 8, rowY, w - 16, 22, () -> openItem(item));
+		}
+		if (WavePlayerClient.BROWSE.loading() && WavePlayerClient.BROWSE.playlists().isEmpty()) {
+			Draw.text(g, client.font, "Loading...", x + 18, listTop + 3, FAINT);
+		}
+
+		int footer = y + h - 10;
+		boolean settingsHover = inside(mouseX, mouseY, x + 8, footer - 26, w - 16, 26);
+		if (settingsHover) Draw.roundedRect(g, x + 8, footer - 26, w - 16, 26, 7, 0x18FFFFFF);
+		Draw.gear(g, x + 14, footer - 21, 15, settingsHover ? TEXT : MUTED);
+		Draw.text(g, client.font, "Settings", x + 37, footer - 20, settingsHover ? TEXT : MUTED);
+		addHit(x + 8, footer - 26, w - 16, 26, () -> openSettings(true));
+
+		boolean deviceHover = inside(mouseX, mouseY, x + 8, footer - 58, w - 16, 28);
+		if (deviceHover) Draw.roundedRect(g, x + 8, footer - 58, w - 16, 28, 7, 0x18FFFFFF);
+		Draw.speaker(g, x + 14, footer - 53, 15, deviceHover ? TEXT : MUTED);
+		String device = playback.deviceName();
+		String shownDevice = Draw.fit(client.font, device == null || device.isBlank() ? "No device" : device,
+				w - 64);
+		Draw.text(g, client.font, "Listening on", x + 37, footer - 55, FAINT);
+		Draw.text(g, client.font, shownDevice, x + 37, footer - 44, deviceHover ? TEXT : MUTED);
+		addHit(x + 8, footer - 58, w - 16, 28, this::openDevices);
+
+		if (height > 500) {
+			Draw.text(g, client.font, "H  hide HUD   F  search", x + 16, y + h - 86, 0x2EFFFFFF);
+		}
+	}
+
+	private void drawCompactSidebar(GuiGraphicsExtractor g, Minecraft client, int sidebarWidth,
+								  int height, int barHeight, int mouseX, int mouseY) {
+		int x = 6;
+		int y = 6;
+		int w = sidebarWidth - 2;
+		int h = height - barHeight - 11;
+		Draw.roundedGradient(g, x, y, w, h, 14, 0xF21A1A1F, 0xF20C0C0F);
+		Draw.logo(g, x + 16, y + 14, 24, 24, SPOTIFY);
+
+		int navY = y + 52;
+		compactNav(g, 0, page == Page.HOME, x + 8, navY, w - 16, mouseX, mouseY, () -> {
+			page = Page.HOME;
+			scroll = 0;
+		});
+		compactNav(g, 3, false, x + 8, navY + 34, w - 16, mouseX, mouseY, this::openSearch);
+		compactNav(g, 1, page == Page.LIBRARY, x + 8, navY + 68, w - 16, mouseX, mouseY, () -> {
+			page = Page.LIBRARY;
+			scroll = 0;
+			WavePlayerClient.BROWSE.load(true);
+		});
+
+		if (h >= 224) {
+			int deviceY = y + h - 70;
+			boolean deviceHover = inside(mouseX, mouseY, x + 8, deviceY, w - 16, 28);
+			if (deviceHover) Draw.roundedRect(g, x + 8, deviceY, w - 16, 28, 7, 0x18FFFFFF);
+			Draw.speaker(g, x + (w - 15) / 2, deviceY + 7, 15, deviceHover ? TEXT : MUTED);
+			addHit(x + 8, deviceY, w - 16, 28, this::openDevices);
+
+			int settingsY = y + h - 36;
+			boolean settingsHover = inside(mouseX, mouseY, x + 8, settingsY, w - 16, 26);
+			if (settingsHover) Draw.roundedRect(g, x + 8, settingsY, w - 16, 26, 7, 0x18FFFFFF);
+			Draw.gear(g, x + (w - 15) / 2, settingsY + 6, 15, settingsHover ? TEXT : MUTED);
+			addHit(x + 8, settingsY, w - 16, 26, () -> openSettings(true));
+		} else if (h >= 190) {
+			int settingsY = y + h - 34;
+			boolean settingsHover = inside(mouseX, mouseY, x + 8, settingsY, w - 16, 26);
+			if (settingsHover) Draw.roundedRect(g, x + 8, settingsY, w - 16, 26, 7, 0x18FFFFFF);
+			Draw.gear(g, x + (w - 15) / 2, settingsY + 6, 15, settingsHover ? TEXT : MUTED);
+			addHit(x + 8, settingsY, w - 16, 26, () -> openSettings(true));
+		}
+	}
+
+	private void compactNav(GuiGraphicsExtractor g, int icon, boolean active, int x, int y, int w,
+						 int mouseX, int mouseY, Runnable action) {
+		boolean hover = inside(mouseX, mouseY, x, y, w, 30);
+		if (active) Draw.roundedRect(g, x, y, w, 30, 8, 0x1FFFFFFF);
+		else if (hover) Draw.roundedRect(g, x, y, w, 30, 8, 0x12FFFFFF);
+		int color = active ? TEXT : hover ? 0xE0FFFFFF : MUTED;
+		if (active) Draw.roundedRect(g, x, y + 9, 2, 12, 1, SPOTIFY);
+		int iconX = x + (w - 13) / 2;
+		int iconY = y + 8;
+		switch (icon) {
+			case 0 -> Draw.home(g, iconX, iconY, 13, color);
+			case 1 -> Draw.library(g, iconX, iconY, 13, color);
+			default -> Draw.search(g, iconX, iconY, 13, color);
+		}
+		addHit(x, y, w, 30, action);
+	}
+
+	private void navButton(GuiGraphicsExtractor g, Minecraft client, String label, int icon, boolean active,
+						   boolean searched, int x, int y, int w, int mouseX, int mouseY, Runnable action) {
+		boolean hover = inside(mouseX, mouseY, x, y, w, 28);
+		if (active) Draw.roundedRect(g, x, y, w, 28, 8, 0x1FFFFFFF);
+		else if (hover) Draw.roundedRect(g, x, y, w, 28, 8, 0x12FFFFFF);
+		int color = active ? TEXT : hover ? 0xE0FFFFFF : MUTED;
+		if (active) Draw.roundedRect(g, x, y + 8, 2, 12, 1, SPOTIFY);
+		switch (icon) {
+			case 0 -> Draw.home(g, x + 12, y + 8, 13, color);
+			case 1 -> Draw.library(g, x + 12, y + 8, 13, color);
+			default -> Draw.search(g, x + 12, y + 8, 13, color);
+		}
+		Draw.text(g, client.font, label, x + 34, y + 10, color);
+		addHit(x, y, w, 28, action);
+	}
+
+	private void drawMain(GuiGraphicsExtractor g, Minecraft client, PlayerService player, Playback playback,
+						  Palette palette, int mouseX, int mouseY) {
+		Draw.roundedGradient(g, mainX, mainY, mainW, mainH, 14, 0xF41B1B21, 0xF40D0D10);
+		drawMainHeader(g, client, playback, mouseX, mouseY);
+		contentX = mainX + 16;
+		contentTop = mainY + 62;
+		contentW = mainW - 32;
+		contentBottom = mainY + mainH - 10;
+
+		if (page == Page.COLLECTION && WavePlayerClient.BROWSE.collection().source() == null) {
+			page = Page.LIBRARY;
+		}
+		g.enableScissor(mainX + 1, contentTop, mainX + mainW - 1, contentBottom);
+		contentHits = true;
+		if (page == Page.HOME) {
+			drawHome(g, client, player, playback, palette, mouseX, mouseY);
+		} else if (page == Page.LIBRARY) {
+			drawLibrary(g, client, player, playback, palette, mouseX, mouseY);
+		} else {
+			drawCollection(g, client, player, playback, palette, mouseX, mouseY);
+		}
+		contentHits = false;
+		g.disableScissor();
+		drawScrollbar(g);
+	}
+
+	private void drawMainHeader(GuiGraphicsExtractor g, Minecraft client, Playback playback, int mouseX, int mouseY) {
+		int titleX = mainX + 20;
+		if (page == Page.COLLECTION) {
+			int backX = mainX + 23;
+			int backY = mainY + 27;
+			boolean backHover = inside(mouseX, mouseY, backX - 13, backY - 13, 26, 26);
+			Draw.circle(g, backX, backY, 13, backHover ? 0x2EFFFFFF : 0x1AFFFFFF);
+			Draw.back(g, backX - 5, backY - 5, 10, TEXT);
+			addHit(backX - 13, backY - 13, 26, 26, this::closeCollection);
+			titleX = mainX + 44;
+		}
+		String title = switch (page) {
+			case HOME -> "Home";
+			case LIBRARY -> "Your Library";
+			case COLLECTION -> collectionTitle();
+		};
+		Draw.scaledText(g, client.font, Draw.fit(client.font, title, Math.max(60, mainW / 3)), titleX,
+				mainY + 17, 1.35f, TEXT, false);
+
+		int closeX = mainX + mainW - 24;
+		int closeY = mainY + 27;
+		boolean closeHover = inside(mouseX, mouseY, closeX - 12, closeY - 12, 24, 24);
+		Draw.circle(g, closeX, closeY, 12, closeHover ? 0x2EFFFFFF : 0x12FFFFFF);
+		Draw.close(g, closeX - 5, closeY - 5, 10, closeHover ? TEXT : MUTED);
+		addHit(closeX - 12, closeY - 12, 24, 24, this::onClose);
+
+		boolean wideSearch = mainW > 520;
+		int searchX = closeX - 34;
+		if (wideSearch) {
+			int pillWidth = Math.min(280, Math.max(150, mainW / 3));
+			int pillX = mainX + (mainW - pillWidth) / 2;
+			int pillY = closeY - 12;
+			boolean pillHover = inside(mouseX, mouseY, pillX, pillY, pillWidth, 24);
+			Draw.roundedRect(g, pillX, pillY, pillWidth, 24, 12, pillHover ? 0x33FFFFFF : 0x1FFFFFFF);
+			Draw.search(g, pillX + 10, pillY + 5, 13, pillHover ? TEXT : MUTED);
+			Draw.text(g, client.font, "Search", pillX + 30, pillY + 7, pillHover ? TEXT : MUTED);
+			Draw.text(g, client.font, "Ctrl+F", pillX + pillWidth - 40, pillY + 7, FAINT);
+			addHit(pillX, pillY, pillWidth, 24, this::openSearch);
+		} else {
+			boolean searchHover = inside(mouseX, mouseY, searchX - 12, closeY - 12, 24, 24);
+			Draw.circle(g, searchX, closeY, 12, searchHover ? 0x2EFFFFFF : 0x12FFFFFF);
+			Draw.search(g, searchX - 5, closeY - 5, 10, searchHover ? TEXT : MUTED);
+			addHit(searchX - 12, closeY - 12, 24, 24, this::openSearch);
+		}
+
+		int settingsX = (wideSearch ? closeX : searchX) - 34;
+		boolean settingsHover = inside(mouseX, mouseY, settingsX - 12, closeY - 12, 24, 24);
+		Draw.circle(g, settingsX, closeY, 12, settingsHover ? 0x2EFFFFFF : 0x12FFFFFF);
+		Draw.gear(g, settingsX - 5, closeY - 5, 10, settingsHover ? TEXT : MUTED);
+		addHit(settingsX - 12, closeY - 12, 24, 24, () -> openSettings(true));
+
+		if (mainW > 760) {
+			String device = playback.deviceName();
+			String shown = Draw.fit(client.font, device == null || device.isBlank() ? "No device" : device, 110);
+			int deviceX = settingsX - 26 - client.font.width(shown);
+			boolean deviceHover = inside(mouseX, mouseY, deviceX - 8, closeY - 10, client.font.width(shown) + 16, 20);
+			Draw.speaker(g, deviceX - 17, closeY - 5, 10, deviceHover ? TEXT : MUTED);
+			Draw.text(g, client.font, shown, deviceX, closeY - 4, deviceHover ? TEXT : MUTED);
+			addHit(deviceX - 20, closeY - 12, client.font.width(shown) + 30, 24, this::openDevices);
+		}
+
+		g.fill(mainX + 12, mainY + 54, mainX + mainW - 12, mainY + 55, 0x12FFFFFF);
+	}
+
+	private String collectionTitle() {
+		LibraryCollection collection = WavePlayerClient.BROWSE.collection();
+		if (collection.source() == null) return "Collection";
+		return collection.source().kind() == LibraryItem.Kind.LIKED
+				? "Liked Songs" : titleCase(collection.source().kind().label());
+	}
+
+	private void drawHome(GuiGraphicsExtractor g, Minecraft client, PlayerService player, Playback playback,
+						  Palette palette, int mouseX, int mouseY) {
+		int y = contentTop + 7 - scroll;
+		String greeting = switch (LocalTime.now().getHour()) {
+			case 5, 6, 7, 8, 9, 10, 11 -> "Good morning";
+			case 12, 13, 14, 15, 16, 17 -> "Good afternoon";
+			default -> "Good evening";
+		};
+		Draw.scaledText(g, client.font, greeting, contentX, y, 1.85f, TEXT, false);
+		y += 38;
+
+		if (!WavePlayerClient.BROWSE.message().isBlank()) {
+			y = messageBanner(g, client, y, mouseX, mouseY);
+		}
+		if (WavePlayerClient.BROWSE.loading() && WavePlayerClient.BROWSE.playlists().isEmpty()
+				&& WavePlayerClient.BROWSE.recent().isEmpty()) {
+			loading(g, client, "Loading your library");
+			maxScroll = 0;
+			return;
+		}
+
+		List<LibraryItem> playlists = WavePlayerClient.BROWSE.playlists();
+		int quickCount = 1 + Math.min(6, playlists.size());
+		int gap = 8;
+		int cardWidth = Math.min(300, (contentW - gap) / 2);
+		for (int i = 0; i < quickCount; i++) {
+			int column = i % 2;
+			int row = i / 2;
+			int cardX = contentX + column * (cardWidth + gap);
+			int cardY = y + row * 60;
+			if (cardY + 60 > contentTop && cardY < contentBottom) {
+				LibraryItem item = i == 0 ? WavePlayerClient.BROWSE.likedItem() : playlists.get(i - 1);
+				quickCard(g, client, item, cardX, cardY, cardWidth, mouseX, mouseY);
+			}
+		}
+		y += ((quickCount + 1) / 2) * 60 + 16;
+
+		if (!WavePlayerClient.BROWSE.recent().isEmpty()) {
+			section(g, client, "Recently played", y);
+			y += 28;
+			int columns = Math.max(2, Math.min(6, Math.max(1, (contentW + 10) / 155)));
+			int cardW = (contentW - 10 * (columns - 1)) / columns;
+			int shown = Math.min(WavePlayerClient.BROWSE.recent().size(), columns * 2);
+			for (int i = 0; i < shown; i++) {
+				int column = i % columns;
+				int row = i / columns;
+				int cardX = contentX + column * (cardW + 10);
+				int cardY = y + row * (cardW + 56);
+				if (cardY + cardW + 56 > contentTop && cardY < contentBottom) {
+					trackCard(g, client, player, WavePlayerClient.BROWSE.recent().get(i), cardX, cardY,
+							cardW, mouseX, mouseY);
+				}
+			}
+			y += ((shown + columns - 1) / columns) * (cardW + 56) + 10;
+		}
+
+		if (!WavePlayerClient.BROWSE.playlists().isEmpty()) {
+			section(g, client, "Your playlists", y);
+			y += 28;
+			int columns = Math.max(2, Math.min(6, Math.max(1, (contentW + 10) / 155)));
+			int cardW = (contentW - 10 * (columns - 1)) / columns;
+			int shown = Math.min(WavePlayerClient.BROWSE.playlists().size(), columns * 2);
+			for (int i = 0; i < shown; i++) {
+				int column = i % columns;
+				int row = i / columns;
+				int cardX = contentX + column * (cardW + 10);
+				int cardY = y + row * (cardW + 58);
+				if (cardY + cardW + 58 > contentTop && cardY < contentBottom) {
+					libraryCard(g, client, player, WavePlayerClient.BROWSE.playlists().get(i), cardX, cardY,
+							cardW, mouseX, mouseY);
+				}
+			}
+			y += ((shown + columns - 1) / columns) * (cardW + 58) + 10;
+		}
+
+		if (!WavePlayerClient.BROWSE.albums().isEmpty()) {
+			section(g, client, "Saved albums", y);
+			y += 28;
+			int columns = Math.max(2, Math.min(6, Math.max(1, (contentW + 10) / 155)));
+			int cardW = (contentW - 10 * (columns - 1)) / columns;
+			int shown = Math.min(WavePlayerClient.BROWSE.albums().size(), columns * 2);
+			for (int i = 0; i < shown; i++) {
+				int column = i % columns;
+				int row = i / columns;
+				int cardX = contentX + column * (cardW + 10);
+				int cardY = y + row * (cardW + 58);
+				if (cardY + cardW + 58 > contentTop && cardY < contentBottom) {
+					libraryCard(g, client, player, WavePlayerClient.BROWSE.albums().get(i), cardX, cardY,
+							cardW, mouseX, mouseY);
+				}
+			}
+			y += ((shown + columns - 1) / columns) * (cardW + 58) + 10;
+		}
+
+		List<LibraryItem> podcasts = new ArrayList<>();
+		LibraryItem savedEpisodes = WavePlayerClient.BROWSE.episodesItem();
+		if (savedEpisodes != null) podcasts.add(savedEpisodes);
+		podcasts.addAll(WavePlayerClient.BROWSE.shows());
+		if (!podcasts.isEmpty()) {
+			section(g, client, "Your podcasts", y);
+			y += 28;
+			int columns = Math.max(2, Math.min(6, Math.max(1, (contentW + 10) / 155)));
+			int cardW = (contentW - 10 * (columns - 1)) / columns;
+			int shown = Math.min(podcasts.size(), columns * 2);
+			for (int i = 0; i < shown; i++) {
+				int column = i % columns;
+				int row = i / columns;
+				int cardX = contentX + column * (cardW + 10);
+				int cardY = y + row * (cardW + 58);
+				if (cardY + cardW + 58 > contentTop && cardY < contentBottom) {
+					libraryCard(g, client, player, podcasts.get(i), cardX, cardY, cardW, mouseX, mouseY);
+				}
+			}
+			y += ((shown + columns - 1) / columns) * (cardW + 58) + 10;
+		}
+		maxScroll = Math.max(0, y + scroll - contentBottom + 14);
+		scroll = Mth.clamp(scroll, 0, maxScroll);
+	}
+
+	private void drawLibrary(GuiGraphicsExtractor g, Minecraft client, PlayerService player, Playback playback,
+							 Palette palette, int mouseX, int mouseY) {
+		int y = contentTop + 6 - scroll;
+		String[] labels = {"Playlists", "Albums", "Artists", "Podcasts", "Songs"};
+		int pillGap = 6;
+		int pillPadding = 18;
+		int rows = 1;
+		int layoutX = contentX + 8;
+		for (String label : labels) {
+			int pillWidth = client.font.width(label) + pillPadding;
+			if (layoutX + pillWidth > contentX + contentW - 8 && layoutX > contentX + 8) {
+				rows++;
+				layoutX = contentX + 8;
+			}
+			layoutX += pillWidth + pillGap;
+		}
+		int barHeight = 8 + rows * 28 + (rows - 1) * 6 + 6;
+		Draw.roundedRect(g, contentX, y, contentW, barHeight, 10, 0x0CFFFFFF);
+		int pillX = contentX + 8;
+		int pillY = y + 7;
+		for (int i = 0; i < labels.length; i++) {
+			int pillWidth = client.font.width(labels[i]) + pillPadding;
+			if (pillX + pillWidth > contentX + contentW - 8 && pillX > contentX + 8) {
+				pillX = contentX + 8;
+				pillY += 34;
+			}
+			boolean active = filter == i;
+			boolean hover = inside(mouseX, mouseY, pillX, pillY, pillWidth, 28);
+			Draw.roundedRect(g, pillX, pillY, pillWidth, 28, 14,
+					active ? 0xF2FFFFFF : hover ? 0x2AFFFFFF : 0x1AFFFFFF);
+			Draw.text(g, client.font, labels[i], pillX + pillPadding / 2, pillY + 10,
+					active ? 0xFF111114 : 0xCCFFFFFF);
+			int target = i;
+			addHit(pillX, pillY, pillWidth, 28, () -> {
+				filter = target;
+				scroll = 0;
+			});
+			pillX += pillWidth + pillGap;
+		}
+		y += barHeight + 8;
+
+		if (!WavePlayerClient.BROWSE.message().isBlank()) {
+			y = messageBanner(g, client, y, mouseX, mouseY);
+		}
+		if (WavePlayerClient.BROWSE.loading() && WavePlayerClient.BROWSE.playlists().isEmpty()
+				&& WavePlayerClient.BROWSE.albums().isEmpty() && WavePlayerClient.BROWSE.artists().isEmpty()
+				&& WavePlayerClient.BROWSE.liked().isEmpty() && !WavePlayerClient.BROWSE.hasPodcasts()) {
+			loading(g, client, "Loading your library");
+			maxScroll = 0;
+			return;
+		}
+
+		if (filter == 0) {
+			itemScratch.clear();
+			itemScratch.add(WavePlayerClient.BROWSE.likedItem());
+			itemScratch.addAll(WavePlayerClient.BROWSE.playlists());
+			y = itemGrid(g, client, player, itemScratch, y, mouseX, mouseY);
+		} else if (filter == 1) {
+			y = itemGrid(g, client, player, WavePlayerClient.BROWSE.albums(), y, mouseX, mouseY);
+		} else if (filter == 2) {
+			y = itemGrid(g, client, player, WavePlayerClient.BROWSE.artists(), y, mouseX, mouseY);
+		} else if (filter == 3) {
+			itemScratch.clear();
+			LibraryItem episodes = WavePlayerClient.BROWSE.episodesItem();
+			if (episodes != null) itemScratch.add(episodes);
+			itemScratch.addAll(WavePlayerClient.BROWSE.shows());
+			y = itemGrid(g, client, player, itemScratch, y, mouseX, mouseY);
+		} else {
+			List<Track> tracks = WavePlayerClient.BROWSE.liked();
+			if (tracks.isEmpty()) {
+				Draw.centered(g, client.font, "Songs you like will appear here.",
+						contentX + contentW / 2, y + 30, MUTED);
+				y += 60;
+			} else {
+				int first = Math.max(0, (contentTop - y) / 44);
+				int last = Math.min(tracks.size() - 1, (contentBottom - y) / 44 + 1);
+				for (int i = first; i <= last; i++) {
+					int rowY = y + i * 44;
+					trackRow(g, client, player, playback, tracks.get(i), i, contentX, rowY, contentW,
+							rowY >= contentTop && rowY + 44 <= contentBottom, false, "", tracks,
+							mouseX, mouseY);
+				}
+				y += tracks.size() * 44;
+			}
+		}
+		maxScroll = Math.max(0, y + scroll - contentBottom + 14);
+		scroll = Mth.clamp(scroll, 0, maxScroll);
+	}
+
+	private void drawCollection(GuiGraphicsExtractor g, Minecraft client, PlayerService player, Playback playback,
+								Palette palette, int mouseX, int mouseY) {
+		LibraryCollection collection = WavePlayerClient.BROWSE.collection();
+		if (collection.source() == null) {
+			Draw.centered(g, client.font, "Choose a playlist or album from your library.",
+					contentX + contentW / 2, contentTop + 80, MUTED);
+			maxScroll = 0;
+			return;
+		}
+
+		boolean liked = collection.source().kind() == LibraryItem.Kind.LIKED;
+		int artSize = Math.min(152, Math.max(86, contentW / 4));
+		int artX = contentX + 8;
+		int artY = contentTop + 10 - scroll;
+		drawCover(g, collection.artUrl(), artSize, artX, artY, 10, palette, liked);
+
+		int infoX = artX + artSize + 22;
+		int infoW = Math.max(80, contentX + contentW - infoX - 8);
+		Draw.text(g, client.font, liked ? "LIKED SONGS" : collection.source().kind().label(),
+				infoX, artY + 4, 0xB8FFFFFF);
+		float scale = 2.1f;
+		String fittedName = Draw.fit(client.font, collection.name(), Math.max(30, (int) (infoW / scale)));
+		Draw.scaledText(g, client.font, fittedName, infoX, artY + 20, scale, TEXT, false);
+		int subtitleY = artY + 24 + Math.round(client.font.lineHeight * scale);
+		String subtitle = liked ? collection.tracks().size() + " songs" : collection.subtitle();
+		Draw.text(g, client.font, Draw.fit(client.font, subtitle == null ? "" : subtitle, infoW),
+				infoX, subtitleY, MUTED);
+
+		int buttonY = artY + artSize + 10;
+		boolean episodes = collection.source().kind() == LibraryItem.Kind.EPISODES;
+		boolean canPlay = liked || episodes ? !collection.tracks().isEmpty() : collection.playableContext();
+		boolean playHover = inside(mouseX, mouseY, artX, buttonY, 92, 32);
+		Draw.roundedRect(g, artX, buttonY, 92, 32, 16, canPlay ? (playHover ? 0xFF42EC85 : SPOTIFY) : 0x22FFFFFF);
+		Draw.play(g, artX + 15, buttonY + 9, 14, canPlay ? PLAY_DARK : 0x66FFFFFF);
+		Draw.text(g, client.font, "Play", artX + 37, buttonY + 12, canPlay ? PLAY_DARK : 0x66FFFFFF);
+		if (canPlay) addHit(artX, buttonY, 92, 32, () -> playCollection(player, collection, 0));
+
+		int listY = buttonY + 46;
+		if (WavePlayerClient.BROWSE.collectionLoading()) {
+			Draw.text(g, client.font, "Loading tracks...", contentX + 8, listY + 8, MUTED);
+			maxScroll = Math.max(0, listY + 40 - contentBottom);
+			return;
+		}
+		String message = collection.message();
+		if (message.isBlank()) message = WavePlayerClient.BROWSE.collectionMessage();
+		int rowsY = listY;
+		if (!message.isBlank()) {
+			Draw.text(g, client.font, Draw.fit(client.font, message, contentW - 20),
+					contentX + 8, listY + 8, 0xCCFF9E9E);
+			rowsY += 24;
+		}
+		List<Track> tracks = collection.tracks();
+		if (tracks.isEmpty()) {
+			if (message.isBlank()) {
+				Draw.text(g, client.font, canPlay
+						? "Spotify will start this collection on your active device."
+						: "No playable tracks were returned for this collection.",
+						contentX + 8, rowsY + 8, MUTED);
+			}
+			maxScroll = Math.max(0, rowsY + 40 - contentBottom);
+			scroll = Mth.clamp(scroll, 0, maxScroll);
+			return;
+		}
+
+		boolean uriContext = collection.source().kind() == LibraryItem.Kind.PLAYLIST
+				|| collection.source().kind() == LibraryItem.Kind.ALBUM
+				|| collection.source().kind() == LibraryItem.Kind.ARTIST;
+		int first = Math.max(0, (contentTop - rowsY) / 44);
+		int last = Math.min(tracks.size() - 1, (contentBottom - rowsY) / 44 + 1);
+		for (int i = first; i <= last; i++) {
+			int rowY = rowsY + i * 44;
+			trackRow(g, client, player, playback, tracks.get(i), i, contentX, rowY, contentW,
+					rowY >= contentTop && rowY + 44 <= contentBottom, liked,
+					uriContext ? collection.uri() : "", tracks, mouseX, mouseY);
+		}
+		int end = rowsY + tracks.size() * 44;
+		if (WavePlayerClient.BROWSE.collectionHasMore()) {
+			int moreWidth = 140;
+			int moreX = contentX + (contentW - moreWidth) / 2;
+			int moreY = end + 10;
+			boolean moreHover = inside(mouseX, mouseY, moreX, moreY, moreWidth, 30);
+			boolean busy = WavePlayerClient.BROWSE.collectionLoadingMore();
+			Draw.roundedRect(g, moreX, moreY, moreWidth, 30, 15,
+					busy ? 0x12FFFFFF : moreHover ? 0x38FFFFFF : 0x20FFFFFF);
+			Draw.centered(g, client.font, busy ? "Loading..." : "Load more",
+					moreX + moreWidth / 2, moreY + 11, busy ? MUTED : TEXT);
+			if (!busy) addHit(moreX, moreY, moreWidth, 30, WavePlayerClient.BROWSE::loadMoreCollection);
+			end = moreY + 36;
+		}
+		maxScroll = Math.max(0, end - contentBottom + 16);
+		scroll = Mth.clamp(scroll, 0, maxScroll);
+	}
+
+	private int itemGrid(GuiGraphicsExtractor g, Minecraft client, PlayerService player, List<LibraryItem> items,
+						 int startY, int mouseX, int mouseY) {
+		if (items.isEmpty()) {
+			Draw.centered(g, client.font, "Nothing here yet.", contentX + contentW / 2, startY + 28, MUTED);
+			return startY + 60;
+		}
+		int gap = 10;
+		int columns = Math.max(2, Math.min(6, Math.max(1, (contentW + gap) / 165)));
+		int cardW = (contentW - gap * (columns - 1)) / columns;
+		int cardH = cardW + 48;
+		int rows = (items.size() + columns - 1) / columns;
+		int firstRow = Math.max(0, (contentTop - startY) / (cardH + 12));
+		int lastRow = Math.min(rows - 1, (contentBottom - startY) / (cardH + 12) + 1);
+		for (int row = firstRow; row <= lastRow; row++) {
+			int y = startY + row * (cardH + 12);
+			for (int column = 0; column < columns; column++) {
+				int index = row * columns + column;
+				if (index >= items.size()) break;
+				int x = contentX + column * (cardW + gap);
+				libraryCard(g, client, player, items.get(index), x, y, cardW, mouseX, mouseY);
+			}
+		}
+		return startY + rows * (cardH + 12) - 4;
+	}
+
+	private void quickCard(GuiGraphicsExtractor g, Minecraft client, LibraryItem item, int x, int y, int width,
+						   int mouseX, int mouseY) {
+		boolean hover = inside(mouseX, mouseY, x, y, width, 54);
+		Draw.roundedRect(g, x, y, width, 54, 8, hover ? 0x38FFFFFF : 0x25FFFFFF);
+		boolean liked = item.kind() == LibraryItem.Kind.LIKED;
+		drawCover(g, item.artUrl(), 54, x, y, 8, Palette.FALLBACK, liked);
+		String title = Draw.fit(client.font, item.name(), width - 110);
+		Draw.text(g, client.font, title, x + 64, y + 20, TEXT);
+		if (hover) {
+			int cx = x + width - 28;
+			int cy = y + 27;
+			Draw.circle(g, cx, cy, 18, 0xE6000000);
+			Draw.circle(g, cx, cy, 16, SPOTIFY);
+			Draw.play(g, cx - 6, cy - 8, 13, PLAY_DARK);
+			addHit(cx - 18, cy - 18, 36, 36, () -> playLibraryItem(WavePlayerClient.PLAYER, item));
+		}
+		addHit(x, y, width, 54, () -> openItem(item));
+	}
+
+	private void libraryCard(GuiGraphicsExtractor g, Minecraft client, PlayerService player, LibraryItem item,
+							 int x, int y, int width, int mouseX, int mouseY) {
+		int height = width + 48;
+		boolean hover = inside(mouseX, mouseY, x, y, width, height);
+		if (hover) Draw.roundedRect(g, x - 6, y - 6, width + 12, height + 10, 10, 0x16FFFFFF);
+		boolean liked = item.kind() == LibraryItem.Kind.LIKED;
+		drawCover(g, item.artUrl(), width, x, y, 8, Palette.FALLBACK, liked);
+		String title = Draw.fit(client.font, item.name(), width - 4);
+		Draw.text(g, client.font, title, x + 2, y + width + 9, TEXT);
+		String subtitle = item.kind() == LibraryItem.Kind.ARTIST ? "Artist" : item.subtitle();
+		String shown = Draw.fit(client.font, subtitle == null ? "" : subtitle, width - 4);
+		Draw.text(g, client.font, shown, x + 2, y + width + 23, MUTED);
+		if (hover) {
+			int cx = x + width - 24;
+			int cy = y + width - 24;
+			Draw.circle(g, cx, cy, 17, 0xE6000000);
+			Draw.circle(g, cx, cy, 15, SPOTIFY);
+			Draw.play(g, cx - 6, cy - 7, 13, PLAY_DARK);
+			addHit(cx - 17, cy - 17, 34, 34, () -> playLibraryItem(player, item));
+		}
+		addHit(x, y, width, height, () -> openItem(item));
+	}
+
+	private void trackCard(GuiGraphicsExtractor g, Minecraft client, PlayerService player, Track track, int x, int y,
+						   int width, int mouseX, int mouseY) {
+		boolean hover = inside(mouseX, mouseY, x, y, width, width + 46);
+		if (hover) Draw.roundedRect(g, x - 6, y - 6, width + 12, width + 56, 10, 0x16FFFFFF);
+		drawCover(g, track.artUrl(), width, x, y, 8, Palette.FALLBACK, false);
+		Draw.text(g, client.font, Draw.fit(client.font, track.name(), width - 4), x + 2, y + width + 8, TEXT);
+		Draw.text(g, client.font, Draw.fit(client.font, track.shortArtists(), width - 4),
+				x + 2, y + width + 22, MUTED);
+		if (hover) {
+			int cx = x + width - 24;
+			int cy = y + width - 24;
+			Draw.circle(g, cx, cy, 17, 0xE6000000);
+			Draw.circle(g, cx, cy, 15, SPOTIFY);
+			Draw.play(g, cx - 6, cy - 7, 13, PLAY_DARK);
+		}
+		addHit(x, y, width, width + 46, () -> player.playUri(track.uri(), false));
+	}
+
+	private void trackRow(GuiGraphicsExtractor g, Minecraft client, PlayerService player, Playback playback,
+						  Track track, int index, int x, int y, int width, boolean fullyVisible,
+						  boolean likedContext, String contextUri, List<Track> contextTracks, int mouseX, int mouseY) {
+		boolean hover = fullyVisible && inside(mouseX, mouseY, x, y, width, 44);
+		if (hover) Draw.roundedRect(g, x, y, width, 44, 7, 0x16FFFFFF);
+		boolean current = playback.hasTrack() && playback.track().uri().equals(track.uri());
+		if (hover) Draw.play(g, x + 12, y + 16, 11, TEXT);
+		else Draw.text(g, client.font, String.valueOf(index + 1), x + 13, y + 18, current ? SPOTIFY : FAINT);
+		drawCover(g, track.artUrl(), 32, x + 30, y + 6, 5, Palette.FALLBACK, false);
+
+		String duration = Draw.time(track.durationMs());
+		int durationWidth = client.font.width(duration);
+		int right = x + width - 10;
+		int queueX = right - 16;
+		int durationX = queueX - 12 - durationWidth;
+		boolean showAlbum = width > 620 && track.album() != null && !track.album().isBlank();
+		int albumX = x + Math.round(width * 0.64f);
+		int textRight = showAlbum ? albumX - 10 : durationX - 8;
+		int titleWidth = Math.max(40, textRight - (x + 72));
+		Draw.text(g, client.font, Draw.fit(client.font, track.name(), titleWidth), x + 72, y + 9,
+				current ? SPOTIFY : TEXT);
+		Draw.text(g, client.font, Draw.fit(client.font, track.shortArtists(), titleWidth), x + 72, y + 23, MUTED);
+		if (showAlbum) {
+			Draw.text(g, client.font, Draw.fit(client.font, track.album(), x + width - albumX - 70),
+					albumX, y + 17, MUTED);
+		}
+		Draw.text(g, client.font, duration, durationX, y + 17, MUTED);
+		Draw.queue(g, queueX, y + 15, 12, hover ? TEXT : FAINT);
+		if (fullyVisible) {
+			addHit(x, y, width, 44, () -> {
+				if (likedContext) player.playLiked(uris(contextTracks), index);
+				else if (contextUri != null && !contextUri.isBlank()) player.playContextAt(contextUri, track.uri());
+				else player.playUri(track.uri(), false);
+			});
+			addHit(queueX - 8, y + 10, 26, 26, () -> player.addToQueue(track.uri()));
+		}
+	}
+
+	private void drawPlayerBar(GuiGraphicsExtractor g, Minecraft client, PlayerService player, Playback playback,
+							   ArtCache.Art art, Palette palette, int width, int height, int barHeight,
+							   int mouseX, int mouseY) {
+		int x = 6;
+		int y = height - barHeight + 3;
+		int w = width - 12;
+		int h = barHeight - 9;
+		Draw.roundedGradient(g, x, y, w, h, 13, 0xF216161A, 0xF20A0A0D);
+		Draw.roundedOutline(g, x, y, w, h, 13, 0x12FFFFFF);
+
+		if (width < 430) {
+			drawCompactPlayerBar(g, client, player, playback, palette, x, y, w, h, mouseX, mouseY);
+			return;
+		}
+
+		int artSize = Math.min(48, h - 14);
+		int artX = x + 11;
+		int artY = y + (h - artSize) / 2;
+		Track track = playback.track();
+		if (art != null) Draw.art(g, art.coverId(), artSize, artX, artY);
+		else Draw.artPlaceholder(g, artX, artY, artSize, 7, palette);
+
+		int leftWidth = Math.min(270, Math.max(150, width / 3));
+		int textX = artX + artSize + 11;
+		int titleWidth = Math.max(50, leftWidth - artSize - 58);
+		Draw.text(g, client.font, Draw.fit(client.font, track.name(), titleWidth), textX, y + h / 2 - 11,
+				playback.hasTrack() ? TEXT : MUTED);
+		Draw.text(g, client.font, Draw.fit(client.font, track.shortArtists(), titleWidth), textX,
+				y + h / 2 + 3, MUTED);
+		addHit(artX, y + 4, leftWidth, h - 8, this::openNowPlaying);
+
+		if (width > 650) {
+			int heartX = x + leftWidth - 20;
+			int heartY = y + h / 2;
+			boolean heartHover = inside(mouseX, mouseY, heartX - 12, heartY - 12, 24, 24);
+			if (heartHover) Draw.circle(g, heartX, heartY, 12, 0x20FFFFFF);
+			Draw.heart(g, heartX - 6, heartY - 6, 12, playback.saved() ? SPOTIFY : MUTED);
+			addHit(heartX - 12, heartY - 12, 24, 24, player::toggleLike);
+		}
+
+		int center = x + w / 2;
+		int controlY = y + 19;
+		int offset = width < 760 ? 42 : 50;
+		int outer = width < 760 ? 72 : 86;
+		boolean shuffleHover = inside(mouseX, mouseY, center - outer - 10, controlY - 10, 20, 20);
+		boolean prevHover = inside(mouseX, mouseY, center - offset - 12, controlY - 12, 24, 24);
+		boolean nextHover = inside(mouseX, mouseY, center + offset - 12, controlY - 12, 24, 24);
+		boolean repeatHover = inside(mouseX, mouseY, center + outer - 10, controlY - 10, 20, 20);
+		if (shuffleHover) Draw.circle(g, center - outer, controlY, 11, 0x18FFFFFF);
+		if (prevHover) Draw.circle(g, center - offset, controlY, 12, 0x18FFFFFF);
+		if (nextHover) Draw.circle(g, center + offset, controlY, 12, 0x18FFFFFF);
+		if (repeatHover) Draw.circle(g, center + outer, controlY, 11, 0x18FFFFFF);
+		Draw.shuffle(g, center - outer - 7, controlY - 7, 14, playback.shuffle() ? SPOTIFY : MUTED);
+		Draw.previous(g, center - offset - 7, controlY - 7, 14, TEXT);
+		boolean playHover = inside(mouseX, mouseY, center - 17, controlY - 17, 34, 34);
+		Draw.circle(g, center, controlY, 17, playHover ? 0xFFFFFFFF : 0xF2FFFFFF);
+		if (playback.playing()) Draw.pause(g, center - 6, controlY - 7, 13, PLAY_DARK);
+		else Draw.play(g, center - 6, controlY - 7, 13, PLAY_DARK);
+		Draw.next(g, center + offset - 7, controlY - 7, 14, TEXT);
+		Draw.repeat(g, center + outer - 7, controlY - 7, 14,
+				playback.repeat() != Playback.RepeatMode.OFF ? SPOTIFY : MUTED);
+		addHit(center - outer - 10, controlY - 10, 20, 20, player::toggleShuffle);
+		addHit(center - offset - 12, controlY - 12, 24, 24, player::previous);
+		addHit(center - 17, controlY - 17, 34, 34, player::togglePlayPause);
+		addHit(center + offset - 12, controlY - 12, 24, 24, player::next);
+		addHit(center + outer - 10, controlY - 10, 20, 20, player::cycleRepeat);
+
+		int progressWidth = Mth.clamp(width / 3, 130, 250);
+		int progressX = center - progressWidth / 2;
+		int progressY = y + h - 18;
+		float progress = track.durationMs() <= 0 ? 0f : playback.progressNow() / (float) track.durationMs();
+		Draw.progressBar(g, progressX, progressY, progressWidth, 4, progress, 0x33FFFFFF,
+				playback.hasTrack() ? 0xE6FFFFFF : 0x33FFFFFF);
+		String elapsed = Draw.time(playback.progressNow());
+		String duration = Draw.time(track.durationMs());
+		Draw.text(g, client.font, elapsed, progressX - client.font.width(elapsed) - 8, progressY - 4, FAINT);
+		Draw.text(g, client.font, duration, progressX + progressWidth + 8, progressY - 4, FAINT);
+		addHit(progressX - 5, progressY - 6, progressWidth + 10, 16, () -> {
+			if (!playback.hasTrack()) return;
+			long target = Math.round(Mth.clamp((mouseX - progressX) / (double) progressWidth, 0, 1)
+					* track.durationMs());
+			player.seekBy(target - playback.progressNow());
+		});
+
+		int right = x + w - 14;
+		int volumeWidth = Mth.clamp(width / 12, 48, 88);
+		volumeX1 = right - volumeWidth;
+		volumeX2 = right;
+		volumeY1 = y + h / 2 - 2;
+		volumeY2 = y + h / 2 + 2;
+		boolean volumeHover = inside(mouseX, mouseY, volumeX1 - 5, volumeY1 - 7, volumeWidth + 10, 18);
+		Draw.progressBar(g, volumeX1, volumeY1, volumeWidth, 4, playback.volume() / 100f, 0x33FFFFFF,
+				volumeHover ? 0xFFFFFFFF : 0xB8FFFFFF);
+		Draw.speaker(g, volumeX1 - 21, y + h / 2 - 7, 14, volumeHover ? TEXT : MUTED);
+		addHit(volumeX1 - 6, volumeY1 - 8, volumeWidth + 12, 20, () -> {
+			draggingVolume = true;
+			dragVolume = volumeFrom(mouseX);
+			player.setVolume(dragVolume);
+		});
+
+		int queueX = volumeX1 - 42;
+		boolean queueHover = inside(mouseX, mouseY, queueX - 10, y + h / 2 - 10, 20, 20);
+		if (queueHover) Draw.circle(g, queueX, y + h / 2, 10, 0x18FFFFFF);
+		Draw.queue(g, queueX - 7, y + h / 2 - 7, 14, queueHover ? TEXT : MUTED);
+		addHit(queueX - 10, y + h / 2 - 10, 20, 20, this::openQueue);
+	}
+
+	private void drawCompactPlayerBar(GuiGraphicsExtractor g, Minecraft client, PlayerService player, Playback playback,
+									  Palette palette, int x, int y, int w, int h, int mouseX, int mouseY) {
+		volumeX1 = 0;
+		volumeX2 = 0;
+		int artSize = Math.min(48, h - 14);
+		int artX = x + 11;
+		int artY = y + (h - artSize) / 2;
+		Track track = playback.track();
+		ArtCache.Art art = WavePlayerClient.ART.get(track.artUrl());
+		if (art != null) Draw.art(g, art.coverId(), artSize, artX, artY);
+		else Draw.artPlaceholder(g, artX, artY, artSize, 7, palette);
+		addHit(artX, y + 4, artSize + 6, h - 8, this::openNowPlaying);
+
+		int center = x + w / 2;
+		int controlY = y + 19;
+		int offset = 34;
+		boolean prevHover = inside(mouseX, mouseY, center - offset - 12, controlY - 12, 24, 24);
+		boolean nextHover = inside(mouseX, mouseY, center + offset - 12, controlY - 12, 24, 24);
+		if (prevHover) Draw.circle(g, center - offset, controlY, 12, 0x18FFFFFF);
+		if (nextHover) Draw.circle(g, center + offset, controlY, 12, 0x18FFFFFF);
+		Draw.previous(g, center - offset - 7, controlY - 7, 14, TEXT);
+		boolean playHover = inside(mouseX, mouseY, center - 17, controlY - 17, 34, 34);
+		Draw.circle(g, center, controlY, 17, playHover ? 0xFFFFFFFF : 0xF2FFFFFF);
+		if (playback.playing()) Draw.pause(g, center - 6, controlY - 7, 13, PLAY_DARK);
+		else Draw.play(g, center - 6, controlY - 7, 13, PLAY_DARK);
+		Draw.next(g, center + offset - 7, controlY - 7, 14, TEXT);
+		addHit(center - offset - 12, controlY - 12, 24, 24, player::previous);
+		addHit(center - 17, controlY - 17, 34, 34, player::togglePlayPause);
+		addHit(center + offset - 12, controlY - 12, 24, 24, player::next);
+
+		int progressX = artX + artSize + 18;
+		int progressWidth = Math.max(80, Math.min(250, x + w - progressX - 18));
+		int progressY = y + h - 18;
+		float progress = track.durationMs() <= 0 ? 0f : playback.progressNow() / (float) track.durationMs();
+		Draw.progressBar(g, progressX, progressY, progressWidth, 4, progress, 0x33FFFFFF,
+				playback.hasTrack() ? 0xE6FFFFFF : 0x33FFFFFF);
+		addHit(progressX - 5, progressY - 6, progressWidth + 10, 16, () -> {
+			if (!playback.hasTrack()) return;
+			long target = Math.round(Mth.clamp((mouseX - progressX) / (double) progressWidth, 0, 1)
+					* track.durationMs());
+			player.seekBy(target - playback.progressNow());
+		});
+	}
+
+	private void drawScrollbar(GuiGraphicsExtractor g) {
+		if (maxScroll <= 0) return;
+		int x = mainX + mainW - 7;
+		int height = contentBottom - contentTop;
+		Draw.roundedRect(g, x, contentTop, 3, height, 1, 0x1AFFFFFF);
+		int thumb = Math.max(26, Math.round(height * (height / (float) (height + maxScroll))));
+		int thumbY = contentTop + Math.round((height - thumb) * (scroll / (float) maxScroll));
+		Draw.roundedRect(g, x, thumbY, 3, thumb, 1, 0x88FFFFFF);
+	}
+
+	private int messageBanner(GuiGraphicsExtractor g, Minecraft client, int y, int mouseX, int mouseY) {
+		String message = WavePlayerClient.BROWSE.message();
+		Draw.roundedRect(g, contentX, y, contentW, 30, 7, 0x26FF6666);
+		Draw.text(g, client.font, Draw.fit(client.font, message, contentW - 80), contentX + 10, y + 11,
+				0xDDFFDFDF);
+		int retryX = contentX + contentW - 58;
+		boolean hover = inside(mouseX, mouseY, retryX, y + 5, 48, 20);
+		Draw.roundedRect(g, retryX, y + 5, 48, 20, 10, hover ? 0x38FFFFFF : 0x20FFFFFF);
+		Draw.centered(g, client.font, "Retry", retryX + 24, y + 11, TEXT);
+		addHit(retryX, y + 5, 48, 20, () -> WavePlayerClient.BROWSE.load(true));
+		return y + 38;
+	}
+
+	private void loading(GuiGraphicsExtractor g, Minecraft client, String label) {
+		long millis = Util.getMillis();
+		String dots = ".".repeat((int) ((millis / 360L) % 4));
+		Draw.centered(g, client.font, label + dots, contentX + contentW / 2, contentTop + 60, MUTED);
+	}
+
+	private void section(GuiGraphicsExtractor g, Minecraft client, String title, int y) {
+		Draw.scaledText(g, client.font, title, contentX, y + 2, 1.2f, TEXT, false);
+		int lineX = contentX + Math.round(client.font.width(title) * 1.2f) + 12;
+		g.fill(lineX, y + 10, contentX + contentW, y + 11, 0x12FFFFFF);
+	}
+
+	private void drawCover(GuiGraphicsExtractor g, String url, int size, int x, int y, int radius,
+						   Palette palette, boolean liked) {
+		if (liked) {
+			Draw.roundedGradient(g, x, y, size, size, radius, 0xFF4B2A83, 0xFF191025);
+			Draw.heart(g, x + size / 2 - size / 5, y + size / 2 - size / 6, Math.max(8, size * 2 / 5),
+					0xF2FFFFFF);
+			return;
+		}
+		ArtCache.Art art = WavePlayerClient.ART.get(url);
+		if (art != null) Draw.art(g, art.coverId(), size, x, y);
+		else Draw.artPlaceholder(g, x, y, size, radius, palette);
+	}
+
+	private void openItem(LibraryItem item) {
+		if (item == null) return;
+		if (item.kind() == LibraryItem.Kind.ARTIST) {
+			playLibraryItem(WavePlayerClient.PLAYER, item);
+			return;
+		}
+		WavePlayerClient.BROWSE.open(item);
+		page = Page.COLLECTION;
+		scroll = 0;
+	}
+
+	private void playLibraryItem(PlayerService player, LibraryItem item) {
+		if (item.kind() == LibraryItem.Kind.LIKED) {
+			List<Track> liked = WavePlayerClient.BROWSE.liked();
+			if (!liked.isEmpty()) player.playLiked(uris(liked), 0);
+		} else if (item.kind() == LibraryItem.Kind.EPISODES) {
+			List<Track> episodes = WavePlayerClient.BROWSE.episodes();
+			if (!episodes.isEmpty()) player.playUris(uris(episodes), 0);
+		} else if (item.kind() == LibraryItem.Kind.SHOW) {
+			player.playShow(item.uri());
+		} else if (item.uri() != null && !item.uri().isBlank()) {
+			player.playUri(item.uri(), true);
+		}
+	}
+
+	private void playCollection(PlayerService player, LibraryCollection collection, int index) {
+		if (collection == null || collection.source() == null) return;
+		if (collection.source().kind() == LibraryItem.Kind.LIKED) {
+			if (!collection.tracks().isEmpty()) player.playLiked(uris(collection.tracks()), Math.max(0, index));
+		} else if (collection.source().kind() == LibraryItem.Kind.EPISODES) {
+			if (!collection.tracks().isEmpty()) player.playUris(uris(collection.tracks()), Math.max(0, index));
+		} else if (collection.source().kind() == LibraryItem.Kind.SHOW) {
+			player.playShow(collection.uri());
+		} else if (collection.playableContext()) {
+			if (collection.tracks().isEmpty()) player.playUri(collection.uri(), true);
+			else player.playContextAt(collection.uri(), collection.tracks().get(Math.max(0, index)).uri());
+		} else if (!collection.tracks().isEmpty()) {
+			player.playUri(collection.tracks().get(Math.max(0, index)).uri(), false);
+		}
+	}
+
+	private void closeCollection() {
+		WavePlayerClient.BROWSE.closeCollection();
+		page = Page.LIBRARY;
+		scroll = 0;
+	}
+
+	private void openSearch() {
+		Minecraft.getInstance().gui.setScreen(new WaveSearchScreen(this));
+	}
+
+	private void openDevices() {
+		Minecraft.getInstance().gui.setScreen(new DevicePickerScreen(this));
+	}
+
+	private void openNowPlaying() {
+		Minecraft.getInstance().gui.setScreen(new WaveScreen(this, 0, false));
+	}
+
+	private void openQueue() {
+		Minecraft.getInstance().gui.setScreen(new WaveScreen(this, 1, false));
+	}
+
+	private void openSettings(boolean openSettings) {
+		Minecraft.getInstance().gui.setScreen(new WaveScreen(this, 0, openSettings));
+	}
+
+	@Override
+	public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
+		if (!WavePlayerClient.CONFIG.hasToken()) {
+			clickHits(event.x(), event.y());
+			return true;
+		}
+		if (volumeX2 > volumeX1
+				&& inside(event.x(), event.y(), volumeX1 - 6, volumeY1 - 8, volumeX2 - volumeX1 + 12, 22)) {
+			draggingVolume = true;
+			dragVolume = volumeFrom(event.x());
+			WavePlayerClient.PLAYER.setVolume(dragVolume);
+			return true;
+		}
+		clickHits(event.x(), event.y());
+		return true;
+	}
+
+	private void clickHits(double mouseX, double mouseY) {
+		List<Hit> copy = List.copyOf(hits);
+		for (int i = copy.size() - 1; i >= 0; i--) {
+			Hit hit = copy.get(i);
+			if (inside(mouseX, mouseY, hit.x(), hit.y(), hit.w(), hit.h())) {
+				hit.action().run();
+				return;
+			}
+		}
+	}
+
+	@Override
+	public boolean mouseDragged(MouseButtonEvent event, double dragX, double dragY) {
+		if (draggingVolume) {
+			dragVolume = volumeFrom(event.x());
+			WavePlayerClient.PLAYER.setVolume(dragVolume);
+			return true;
+		}
+		return super.mouseDragged(event, dragX, dragY);
+	}
+
+	@Override
+	public boolean mouseReleased(MouseButtonEvent event) {
+		if (draggingVolume) {
+			draggingVolume = false;
+			if (dragVolume >= 0) WavePlayerClient.PLAYER.setVolume(dragVolume);
+			dragVolume = -1;
+			return true;
+		}
+		return super.mouseReleased(event);
+	}
+
+	private int volumeFrom(double mouseX) {
+		if (volumeX2 <= volumeX1) return 50;
+		return (int) Math.round(Mth.clamp((mouseX - volumeX1) / (double) (volumeX2 - volumeX1), 0, 1) * 100);
+	}
+
+	@Override
+	public boolean mouseScrolled(double mouseX, double mouseY, double horizontalAmount, double verticalAmount) {
+		if (inside(mouseX, mouseY, mainX, contentTop, mainW, contentBottom - contentTop)) {
+			scroll = (int) Mth.clamp(scroll - verticalAmount * 32, 0, maxScroll);
+			return true;
+		}
+		return super.mouseScrolled(mouseX, mouseY, horizontalAmount, verticalAmount);
+	}
+
+	@Override
+	public boolean keyPressed(KeyEvent event) {
+		int key = event.key();
+		PlayerService player = WavePlayerClient.PLAYER;
+		if (key == InputConstants.KEY_ESCAPE) {
+			if (page == Page.COLLECTION) {
+				closeCollection();
+				return true;
+			}
+			onClose();
+			return true;
+		}
+		switch (key) {
+			case InputConstants.KEY_SPACE, InputConstants.KEY_K -> player.togglePlayPause();
+			case InputConstants.KEY_LEFT -> player.seekBy(-10_000L);
+			case InputConstants.KEY_RIGHT -> player.seekBy(10_000L);
+			case InputConstants.KEY_UP -> player.changeVolume(5);
+			case InputConstants.KEY_DOWN -> player.changeVolume(-5);
+			case InputConstants.KEY_N -> player.next();
+			case InputConstants.KEY_B -> player.previous();
+			case InputConstants.KEY_L -> player.toggleLike();
+			case InputConstants.KEY_O -> player.toggleShuffle();
+			case InputConstants.KEY_R -> player.cycleRepeat();
+			case InputConstants.KEY_M -> player.toggleMute();
+			case InputConstants.KEY_H -> WaveKeys.toggleHud();
+			case InputConstants.KEY_F -> openSearch();
+			case InputConstants.KEY_V -> openDevices();
+			case InputConstants.KEY_TAB -> {
+				page = Page.LIBRARY;
+				filter = (filter + 1) % 4;
+				scroll = 0;
+			}
+			case InputConstants.KEY_P -> onClose();
+			default -> {
+				return super.keyPressed(event);
+			}
+		}
+		return true;
+	}
+
+	private void addHit(int x, int y, int width, int height, Runnable action) {
+		if (contentHits && (y < contentTop || y + height > contentBottom)) return;
+		hits.add(new Hit(x, y, width, height, action));
+	}
+
+	private static boolean inside(double mouseX, double mouseY, int x, int y, int width, int height) {
+		return mouseX >= x && mouseX < x + width && mouseY >= y && mouseY < y + height;
+	}
+
+	private static String titleCase(String value) {
+		if (value == null || value.isBlank()) return "Collection";
+		String lower = value.toLowerCase();
+		return Character.toUpperCase(lower.charAt(0)) + lower.substring(1);
+	}
+
+	private static List<String> uris(List<Track> tracks) {
+		List<String> uris = new ArrayList<>();
+		for (Track track : tracks) {
+			if (track.uri() != null && !track.uri().isBlank()) uris.add(track.uri());
+		}
+		return uris;
+	}
+
+	private enum Page {
+		HOME,
+		LIBRARY,
+		COLLECTION
+	}
+
+	private record Hit(int x, int y, int w, int h, Runnable action) {
+	}
+}

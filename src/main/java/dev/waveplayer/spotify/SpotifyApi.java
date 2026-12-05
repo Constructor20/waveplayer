@@ -15,6 +15,7 @@ import java.time.Duration;
 
 public final class SpotifyApi {
 	private static final String API = "https://api.spotify.com/v1";
+	private static final Object REFRESH_LOCK = new Object();
 	private final WaveConfig config;
 	private final HttpClient http = HttpClient.newBuilder()
 			.connectTimeout(Duration.ofSeconds(15))
@@ -107,19 +108,26 @@ public final class SpotifyApi {
 		if (config.refreshToken == null || config.refreshToken.isBlank()) {
 			throw new ApiException(401, "Spotify session expired. Reconnect.", 0);
 		}
-		refresh();
+		refresh(true);
 	}
 
 	private void refresh() throws Exception {
-		if (config.refreshToken == null || config.refreshToken.isBlank()) {
-			throw new ApiException(401, "Spotify session expired. Reconnect.", 0);
+		refresh(false);
+	}
+
+	private void refresh(boolean force) throws Exception {
+		synchronized (REFRESH_LOCK) {
+			if (!force && config.expiresAt - System.currentTimeMillis() > 30_000L) return;
+			if (config.refreshToken == null || config.refreshToken.isBlank()) {
+				throw new ApiException(401, "Spotify session expired. Reconnect.", 0);
+			}
+			SpotifyAuth.Completion completion = SpotifyAuth.refresh(http, config.clientId, config.refreshToken);
+			if (!completion.ok()) {
+				config.clearTokens();
+				throw new ApiException(401, completion.message(), 0);
+			}
+			config.setTokens(completion.accessToken(), completion.refreshToken(), completion.expiresAt());
 		}
-		SpotifyAuth.Completion completion = SpotifyAuth.refresh(http, config.clientId, config.refreshToken);
-		if (!completion.ok()) {
-			config.clearTokens();
-			throw new ApiException(401, completion.message(), 0);
-		}
-		config.setTokens(completion.accessToken(), completion.refreshToken(), completion.expiresAt());
 	}
 
 	private static String message(HttpResponse<String> response) {

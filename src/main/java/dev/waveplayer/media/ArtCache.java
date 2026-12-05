@@ -1,6 +1,8 @@
 package dev.waveplayer.media;
 
 import com.mojang.blaze3d.platform.NativeImage;
+import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.blaze3d.textures.FilterMode;
 import dev.waveplayer.WavePlayerClient;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.texture.DynamicTexture;
@@ -25,6 +27,7 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.function.Supplier;
 
 public final class ArtCache {
 	private static final int MAX_ENTRIES = 48;
@@ -67,9 +70,9 @@ public final class ArtCache {
 				LOADING.remove(url);
 				return;
 			}
-			BufferedImage square = square(source, 256);
+			BufferedImage square = square(source, 512);
 			Palette palette = Palette.from(square(source, 64));
-			NativeImage coverPixels = nativeImage(rounded(square, 48));
+			NativeImage coverPixels = nativeImage(rounded(square, 96));
 			Minecraft.getInstance().execute(() -> register(url, coverPixels, palette));
 		} catch (Exception e) {
 			FAILED.add(url);
@@ -82,7 +85,7 @@ public final class ArtCache {
 			TextureManager manager = Minecraft.getInstance().getTextureManager();
 			String hash = hash(url);
 			Identifier coverId = Identifier.fromNamespaceAndPath(WavePlayerClient.MOD_ID, "art/" + hash);
-			DynamicTexture cover = new DynamicTexture(() -> "Wave Player artwork", coverPixels);
+			DynamicTexture cover = new LinearArtTexture(() -> "Wave Player artwork", coverPixels);
 			manager.register(coverId, cover);
 			Art art = new Art(coverId, palette);
 
@@ -105,8 +108,9 @@ public final class ArtCache {
 	private static BufferedImage square(BufferedImage source, int size) {
 		BufferedImage out = new BufferedImage(size, size, BufferedImage.TYPE_INT_ARGB);
 		Graphics2D graphics = out.createGraphics();
-		graphics.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+		graphics.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC);
 		graphics.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY);
+		graphics.setRenderingHint(RenderingHints.KEY_ALPHA_INTERPOLATION, RenderingHints.VALUE_ALPHA_INTERPOLATION_QUALITY);
 		graphics.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
 		int sourceSize = Math.min(source.getWidth(), source.getHeight());
 		int sx = (source.getWidth() - sourceSize) / 2;
@@ -161,5 +165,12 @@ public final class ArtCache {
 	}
 
 	public record Art(Identifier coverId, Palette palette) {
+	}
+
+	private static final class LinearArtTexture extends DynamicTexture {
+		private LinearArtTexture(Supplier<String> label, NativeImage pixels) {
+			super(label, pixels);
+			sampler = RenderSystem.getSamplerCache().getClampToEdge(FilterMode.LINEAR);
+		}
 	}
 }

@@ -110,7 +110,7 @@ public final class WaveSearchScreen extends Screen {
 		Draw.roundedRect(g, boxX, boxY, boxW, boxH, 12,
 				focused ? Palette.alpha(palette.accent(), 0.13f) : (fieldHover ? 0x22FFFFFF : 0x14FFFFFF));
 		Draw.search(g, boxX + 15, boxY + 13, 16, focused ? 0xE6FFFFFF : 0x77FFFFFF);
-		String visible = query.isBlank() ? "Search songs, albums, artists, playlists..." : query;
+		String visible = query.isBlank() ? "Search songs, podcasts, albums, artists..." : query;
 		String shown = Draw.fit(client.font, visible, boxW - 58);
 		Draw.text(g, client.font, shown, boxX + 42, boxY + 16, query.isBlank() ? 0x55FFFFFF : 0xFFF4F4F8);
 		if (focused && Util.getMillis() % 1_000L < 520L) {
@@ -165,7 +165,7 @@ public final class WaveSearchScreen extends Screen {
 			scroll = 0;
 			String title = results.query().isBlank() ? "Find something to play" : "No results";
 			String subtitle = results.query().isBlank()
-					? "Search songs, albums, artists and playlists."
+					? "Search songs, podcasts, albums, artists and playlists."
 					: "Try another spelling or a shorter query.";
 			Draw.centered(g, client.font, title, contentX + contentWidth / 2,
 					contentTop + available / 2 - 12, 0xCCFFFFFF);

@@ -27,6 +27,7 @@ import java.util.List;
 
 public final class WaveScreen extends Screen {
 	private final List<Hit> hits = new ArrayList<>();
+	private final Screen parent;
 	private final long openedAt = Util.getMillis();
 	private int tab;
 	private boolean settingsOpen;
@@ -46,9 +47,19 @@ public final class WaveScreen extends Screen {
 	private int activeLyric = -1;
 
 	public WaveScreen() {
+		this(null, WavePlayerClient.CONFIG.showLyrics ? 0 : 1, false);
+	}
+
+	public WaveScreen(int initialTab) {
+		this(null, initialTab, false);
+	}
+
+	public WaveScreen(Screen parent, int initialTab, boolean openSettings) {
 		super(Component.literal("Wave Player"));
+		this.parent = parent;
 		this.clientDraft = WavePlayerClient.CONFIG.clientId == null ? "" : WavePlayerClient.CONFIG.clientId;
-		this.tab = WavePlayerClient.CONFIG.showLyrics ? 0 : 1;
+		this.tab = initialTab == 0 ? 0 : 1;
+		this.settingsOpen = openSettings;
 	}
 
 	@Override
@@ -59,7 +70,7 @@ public final class WaveScreen extends Screen {
 	@Override
 	public void onClose() {
 		WavePlayerClient.CONFIG.save();
-		Minecraft.getInstance().gui.setScreen(null);
+		Minecraft.getInstance().gui.setScreen(parent);
 	}
 
 	@Override
@@ -554,8 +565,11 @@ public final class WaveScreen extends Screen {
 		rowIndex = settingToggle(g, client, x, rowStart, pw, rowHeight, rowIndex, "Mini player style",
 				"Compact or detailed artwork", config.hudDetailed, palette, mouseX, mouseY,
 				() -> config.hudDetailed = !config.hudDetailed);
-		rowIndex = settingCycle(g, client, x, rowStart, pw, rowHeight, rowIndex, "Mini player position",
-				cornerLabel(config.hudCorner), palette, mouseX, mouseY, () -> config.hudCorner = nextCorner(config.hudCorner));
+		rowIndex = settingCycle(g, client, x, rowStart, pw, rowHeight, rowIndex, "Mini player layout",
+				"CUSTOMIZE", palette, mouseX, mouseY, () -> {
+					WavePlayerClient.CONFIG.save();
+					Minecraft.getInstance().gui.setScreen(new HudCustomizerScreen(this));
+				});
 		rowIndex = settingToggle(g, client, x, rowStart, pw, rowHeight, rowIndex, "Synced lyrics",
 				"Open on the lyrics tab by default", config.showLyrics, palette, mouseX, mouseY,
 				() -> config.showLyrics = !config.showLyrics);
@@ -639,24 +653,6 @@ public final class WaveScreen extends Screen {
 		String fit = Draw.fit(client.font, value, width - 180);
 		Draw.text(g, client.font, fit, x + width - 26 - client.font.width(fit), rowY + 13,
 				Palette.alpha(palette.accent(), 0.8f));
-	}
-
-	private static String cornerLabel(String corner) {
-		return switch (corner) {
-			case "top_left" -> "Top left";
-			case "bottom_left" -> "Bottom left";
-			case "bottom_right" -> "Bottom right";
-			default -> "Top right";
-		};
-	}
-
-	private static String nextCorner(String corner) {
-		return switch (corner) {
-			case "top_left" -> "top_right";
-			case "top_right" -> "bottom_right";
-			case "bottom_right" -> "bottom_left";
-			default -> "top_left";
-		};
 	}
 
 	private void openSearch() {

@@ -35,6 +35,21 @@ public record SearchResults(String query, List<SearchItem> items) {
 			}
 		}
 
+		JsonArray episodes = items(json, "episodes");
+		if (episodes != null) {
+			int count = 0;
+			for (JsonElement element : episodes) {
+				if (count >= 6) break;
+				if (!element.isJsonObject()) continue;
+				Track episode = Track.fromJson(element.getAsJsonObject());
+				if (episode.uri().isBlank()) continue;
+				String subtitle = episode.artists().isBlank() ? "Episode" : episode.artists();
+				items.add(new SearchItem(SearchItem.Kind.EPISODE, episode.uri(), episode.name(), subtitle,
+						episode.artUrl(), episode.durationMs(), episode.explicit()));
+				count++;
+			}
+		}
+
 		JsonArray albums = items(json, "albums");
 		if (albums != null) {
 			int count = 0;
@@ -92,6 +107,27 @@ public record SearchResults(String query, List<SearchItem> items) {
 				String subtitle = owner.isBlank() ? "Playlist" : "Playlist · " + owner;
 				items.add(new SearchItem(SearchItem.Kind.PLAYLIST, uri, name, subtitle,
 						Track.imageUrl(playlist.get("images")), 0L, false));
+				count++;
+			}
+		}
+
+		JsonArray shows = items(json, "shows");
+		if (shows != null) {
+			int count = 0;
+			for (JsonElement element : shows) {
+				if (count >= 4) break;
+				if (!element.isJsonObject()) continue;
+				JsonObject show = element.getAsJsonObject();
+				String uri = string(show, "uri");
+				String name = string(show, "name");
+				if (uri.isBlank() || name.isBlank()) continue;
+				String publisher = string(show, "publisher");
+				int total = show.has("total_episodes") && show.get("total_episodes").isJsonPrimitive()
+						? show.get("total_episodes").getAsInt() : 0;
+				String subtitle = publisher.isBlank() ? "Podcast" : "Podcast · " + publisher;
+				if (total > 0) subtitle += " · " + total + " episodes";
+				items.add(new SearchItem(SearchItem.Kind.SHOW, uri, name, subtitle,
+						Track.imageUrl(show.get("images")), 0L, false));
 				count++;
 			}
 		}
