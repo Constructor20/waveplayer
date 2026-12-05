@@ -11,6 +11,15 @@ base {
 
 repositories {
 	mavenCentral()
+	// On Linux ARM64 (Raspberry Pi...) Loom swaps Mojang's LWJGL natives for upstream ones, but Mojang's
+	// patched lwjgl-freetype jar only exists on Mojang's library server. Make it resolvable everywhere.
+	maven {
+		name = 'Mojang libraries'
+		url = 'https://libraries.minecraft.net/'
+		content {
+			includeGroup 'org.lwjgl'
+		}
+	}
 }
 
 dependencies {
