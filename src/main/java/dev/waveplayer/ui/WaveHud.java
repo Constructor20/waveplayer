@@ -181,19 +181,8 @@ public final class WaveHud implements HudElement {
 
 		int cy = y + height / 2 - 1;
 		if (config.hudShowControls) {
-			Draw.previous(g, controlsX, cy - iconSize / 2, iconSize, controlColor(opacity));
-			int playOffset = playRadius + 26;
-			Draw.circle(g, controlsX + playOffset, cy, playRadius,
-					col(Palette.alpha(accent, 0.96f), opacity));
-			if (playback.playing()) {
-				Draw.pause(g, controlsX + playOffset - playRadius + 3, cy - (playRadius - 3) / 2,
-						playRadius - 3, col(0xFF121216, opacity));
-			} else {
-				Draw.play(g, controlsX + playOffset - playRadius + 4, cy - (playRadius - 3) / 2,
-						playRadius - 3, col(0xFF121216, opacity));
-			}
-			Draw.next(g, controlsX + playOffset + playRadius + 12 - iconSize / 2, cy - iconSize / 2,
-					iconSize, controlColor(opacity));
+			drawControls(g, controlsX, cy, playRadius, iconSize, playRadius - 3,
+					col(Palette.alpha(accent, 0.96f), opacity), playback.playing(), opacity);
 		}
 
 		if (config.hudShowLike) {
@@ -280,19 +269,8 @@ public final class WaveHud implements HudElement {
 
 		int cy = y + Math.round(height * 0.333f);
 		if (config.hudShowControls) {
-			Draw.previous(g, controlsX, cy - iconSize / 2, iconSize, controlColor(opacity));
-			int playOffset = playRadius + 27;
-			Draw.circle(g, controlsX + playOffset, cy, playRadius,
-					col(Palette.alpha(accent, 0.98f), opacity));
-			if (playback.playing()) {
-				Draw.pause(g, controlsX + playOffset - playRadius + 4, cy - (playRadius - 4) / 2,
-						playRadius - 4, col(0xFF121216, opacity));
-			} else {
-				Draw.play(g, controlsX + playOffset - playRadius + 5, cy - (playRadius - 4) / 2,
-						playRadius - 4, col(0xFF121216, opacity));
-			}
-			Draw.next(g, controlsX + playOffset + playRadius + 12 - iconSize / 2, cy - iconSize / 2,
-					iconSize, controlColor(opacity));
+			drawControls(g, controlsX, cy, playRadius, iconSize, playRadius - 4,
+					col(Palette.alpha(accent, 0.98f), opacity), playback.playing(), opacity);
 		}
 
 		if (config.hudShowLike) {
@@ -441,7 +419,24 @@ public final class WaveHud implements HudElement {
 	}
 
 	private static int controlsWidth(int playRadius, int iconSize) {
-		return 2 * playRadius + 39 + iconSize / 2;
+		return 2 * playRadius + 2 * iconSize + 2 * controlsGap(playRadius);
+	}
+
+	private static int controlsGap(int playRadius) {
+		return Math.max(7, playRadius / 2 + 3);
+	}
+
+	/** Previous / play-pause / next, evenly spaced, with the glyph centred inside the play circle. */
+	private static void drawControls(GuiGraphicsExtractor g, int controlsX, int cy, int playRadius, int iconSize,
+									 int glyphSize, int circleColor, boolean playing, float opacity) {
+		int gap = controlsGap(playRadius);
+		Draw.previous(g, controlsX, cy - iconSize / 2, iconSize, controlColor(opacity));
+		int center = controlsX + iconSize + gap + playRadius;
+		Draw.circle(g, center, cy, playRadius, circleColor);
+		int glyphColor = col(0xFF121216, opacity);
+		if (playing) Draw.pauseCentered(g, center, cy, glyphSize, glyphColor);
+		else Draw.playCentered(g, center, cy, glyphSize, glyphColor);
+		Draw.next(g, center + playRadius + gap, cy - iconSize / 2, iconSize, controlColor(opacity));
 	}
 
 	private static int col(int color, float opacity) {

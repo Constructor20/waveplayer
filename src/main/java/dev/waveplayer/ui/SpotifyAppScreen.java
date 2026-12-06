@@ -301,15 +301,20 @@ public final class SpotifyAppScreen extends Screen {
 				int rowY = listTop + i * rowH - sidebarScroll;
 				boolean visible = rowY >= listTop && rowY + rowH <= listBottom;
 				boolean open = isOpen(item);
+				boolean playingFrom = WavePlayerClient.PLAYER.isPlayingFrom(item);
 				boolean hover = visible && inside(mouseX, mouseY, x + 8, rowY + 1, w - 16, rowH - 2);
 				if (open || hover) {
 					Draw.roundedRect(g, x + 8, rowY + 1, w - 16, rowH - 2, 6, open ? 0x1FFFFFFF : 0x14FFFFFF);
 				}
 				drawCover(g, item.artUrl(), 24, x + 12, rowY + 4, 4, Palette.FALLBACK,
 						item.kind() == LibraryItem.Kind.LIKED);
-				int textW = w - 56;
+				int textW = w - 56 - (playingFrom ? 16 : 0);
 				Draw.text(g, client.font, Draw.fit(client.font, item.name(), textW), x + 42, rowY + 7,
-						open ? SPOTIFY : hover ? TEXT : 0xD8FFFFFF);
+						playingFrom ? SPOTIFY : open || hover ? TEXT : 0xD8FFFFFF);
+				if (playingFrom) {
+					// Spotify marks the context that is playing with a green speaker, whatever page is open.
+					Draw.speaker(g, x + w - 30, rowY + 10, 11, SPOTIFY);
+				}
 				Draw.text(g, client.font, Draw.fit(client.font, sidebarSubtitle(item), textW), x + 42, rowY + 18,
 						FAINT);
 				if (visible) addHit(x + 8, rowY + 1, w - 16, rowH - 2, () -> openItem(item));
@@ -362,6 +367,14 @@ public final class SpotifyAppScreen extends Screen {
 		if (item.kind() == LibraryItem.Kind.ARTIST) return "Artist";
 		if (item.kind() == LibraryItem.Kind.LIKED) return "Playlist";
 		return item.subtitle() == null ? "" : item.subtitle();
+	}
+
+	/** Glyph + label for the 92x32 hero play pill, vertically centred on the pill. */
+	private static void playPauseLabel(GuiGraphicsExtractor g, Minecraft client, int x, int y, boolean pause, int color) {
+		int cy = y + 16;
+		if (pause) Draw.pauseCentered(g, x + 22, cy, 14, color);
+		else Draw.playCentered(g, x + 22, cy, 14, color);
+		Draw.text(g, client.font, pause ? "Pause" : "Play", x + 37, cy - client.font.lineHeight / 2, color);
 	}
 
 	private boolean isOpen(LibraryItem item) {
@@ -847,10 +860,12 @@ public final class SpotifyAppScreen extends Screen {
 		boolean episodes = collection.source().kind() == LibraryItem.Kind.EPISODES;
 		boolean canPlay = liked || episodes ? !collection.tracks().isEmpty() : collection.playableContext();
 		boolean playHover = inside(mouseX, mouseY, artX, buttonY, 92, 32);
+		boolean active = player.isPlayingFrom(collection.source());
 		Draw.roundedRect(g, artX, buttonY, 92, 32, 16, canPlay ? (playHover ? 0xFF42EC85 : SPOTIFY) : 0x22FFFFFF);
-		Draw.play(g, artX + 15, buttonY + 9, 14, canPlay ? PLAY_DARK : 0x66FFFFFF);
-		Draw.text(g, client.font, "Play", artX + 37, buttonY + 12, canPlay ? PLAY_DARK : 0x66FFFFFF);
-		if (canPlay) addHit(artX, buttonY, 92, 32, () -> playCollection(player, collection, 0));
+		playPauseLabel(g, client, artX, buttonY, active && playback.playing(), canPlay ? PLAY_DARK : 0x66FFFFFF);
+		if (canPlay) {
+			addHit(artX, buttonY, 92, 32, active ? player::togglePlayPause : () -> playCollection(player, collection, 0));
+		}
 
 		int listY = buttonY + 46;
 		if (WavePlayerClient.BROWSE.collectionLoading()) {
@@ -940,11 +955,11 @@ public final class SpotifyAppScreen extends Screen {
 
 		int buttonY = artY + artSize + 10;
 		boolean playHover = inside(mouseX, mouseY, artX, buttonY, 92, 32);
+		boolean active = player.isPlayingFrom(artist.source());
 		Draw.roundedRect(g, artX, buttonY, 92, 32, 16, playHover ? 0xFF42EC85 : SPOTIFY);
-		Draw.play(g, artX + 15, buttonY + 9, 14, PLAY_DARK);
-		Draw.text(g, client.font, "Play", artX + 37, buttonY + 12, PLAY_DARK);
+		playPauseLabel(g, client, artX, buttonY, active && playback.playing(), PLAY_DARK);
 		// The artist context plays the artist's popular tracks (top-tracks endpoint is unavailable).
-		addHit(artX, buttonY, 92, 32, () -> player.playUri(artist.uri(), true));
+		addHit(artX, buttonY, 92, 32, active ? player::togglePlayPause : () -> player.playUri(artist.uri(), true));
 
 		if (artist.followKnown()) {
 			String label = artist.following() ? "Following" : "Follow";
@@ -1119,7 +1134,7 @@ public final class SpotifyAppScreen extends Screen {
 			boolean playHover = inside(mouseX, mouseY, cx - 20, cy - 20, 40, 40);
 			Draw.circle(g, cx, cy, 21, 0xE6000000);
 			Draw.circle(g, cx, cy, 19, playHover ? 0xFF42EC85 : SPOTIFY);
-			Draw.play(g, cx - 7, cy - 8, 16, PLAY_DARK);
+			Draw.playCentered(g, cx, cy, 16, PLAY_DARK);
 			addHit(cx - 20, cy - 20, 40, 40, () -> player.playUri(item.uri(), item.context()));
 		}
 	}
@@ -1207,7 +1222,7 @@ public final class SpotifyAppScreen extends Screen {
 			int cy = y + 27;
 			Draw.circle(g, cx, cy, 18, 0xE6000000);
 			Draw.circle(g, cx, cy, 16, SPOTIFY);
-			Draw.play(g, cx - 6, cy - 8, 13, PLAY_DARK);
+			Draw.playCentered(g, cx, cy, 13, PLAY_DARK);
 			addHit(cx - 18, cy - 18, 36, 36, () -> playLibraryItem(WavePlayerClient.PLAYER, item));
 		}
 		addHit(x, y, width, 54, () -> openItem(item));
@@ -1230,7 +1245,7 @@ public final class SpotifyAppScreen extends Screen {
 			int cy = y + width - 24;
 			Draw.circle(g, cx, cy, 17, 0xE6000000);
 			Draw.circle(g, cx, cy, 15, SPOTIFY);
-			Draw.play(g, cx - 6, cy - 7, 13, PLAY_DARK);
+			Draw.playCentered(g, cx, cy, 13, PLAY_DARK);
 			addHit(cx - 17, cy - 17, 34, 34, () -> playLibraryItem(player, item));
 		}
 		addHit(x, y, width, height, () -> openItem(item));
@@ -1249,7 +1264,7 @@ public final class SpotifyAppScreen extends Screen {
 			int cy = y + width - 24;
 			Draw.circle(g, cx, cy, 17, 0xE6000000);
 			Draw.circle(g, cx, cy, 15, SPOTIFY);
-			Draw.play(g, cx - 6, cy - 7, 13, PLAY_DARK);
+			Draw.playCentered(g, cx, cy, 13, PLAY_DARK);
 		}
 		addHit(x, y, width, width + 46, () -> player.playUri(track.uri(), false));
 	}
@@ -1365,8 +1380,8 @@ public final class SpotifyAppScreen extends Screen {
 		Draw.previous(g, center - offset - 7, controlY - 7, 14, TEXT);
 		boolean playHover = inside(mouseX, mouseY, center - 17, controlY - 17, 34, 34);
 		Draw.circle(g, center, controlY, 17, playHover ? 0xFFFFFFFF : 0xF2FFFFFF);
-		if (playback.playing()) Draw.pause(g, center - 6, controlY - 7, 13, PLAY_DARK);
-		else Draw.play(g, center - 6, controlY - 7, 13, PLAY_DARK);
+		if (playback.playing()) Draw.pauseCentered(g, center, controlY, 13, PLAY_DARK);
+		else Draw.playCentered(g, center, controlY, 13, PLAY_DARK);
 		Draw.next(g, center + offset - 7, controlY - 7, 14, TEXT);
 		Draw.repeat(g, center + outer - 7, controlY - 7, 14,
 				playback.repeat() != Playback.RepeatMode.OFF ? SPOTIFY : MUTED);
@@ -1439,8 +1454,8 @@ public final class SpotifyAppScreen extends Screen {
 		Draw.previous(g, center - offset - 7, controlY - 7, 14, TEXT);
 		boolean playHover = inside(mouseX, mouseY, center - 17, controlY - 17, 34, 34);
 		Draw.circle(g, center, controlY, 17, playHover ? 0xFFFFFFFF : 0xF2FFFFFF);
-		if (playback.playing()) Draw.pause(g, center - 6, controlY - 7, 13, PLAY_DARK);
-		else Draw.play(g, center - 6, controlY - 7, 13, PLAY_DARK);
+		if (playback.playing()) Draw.pauseCentered(g, center, controlY, 13, PLAY_DARK);
+		else Draw.playCentered(g, center, controlY, 13, PLAY_DARK);
 		Draw.next(g, center + offset - 7, controlY - 7, 14, TEXT);
 		addHit(center - offset - 12, controlY - 12, 24, 24, player::previous);
 		addHit(center - 17, controlY - 17, 34, 34, player::togglePlayPause);

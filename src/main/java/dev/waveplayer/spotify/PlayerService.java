@@ -44,6 +44,7 @@ public final class PlayerService {
 	private volatile String message = "";
 	private volatile long messageUntil;
 	private volatile Playback playback = Playback.EMPTY;
+	private volatile String contextUri = "";
 	private volatile List<Track> queue = List.of();
 	private volatile boolean queueDirty;
 	private volatile boolean pollInFlight;
@@ -96,6 +97,7 @@ public final class PlayerService {
 		try {
 			JsonObject json = api.get("/me/player?additional_types=track,episode");
 			if (json == null) {
+				contextUri = "";
 				playback = new Playback(Track.EMPTY, false, 0L, Util.getMillis(), lastVolume, false,
 						Playback.RepeatMode.OFF, false, "", "Open Spotify on a device, then play something.");
 				queue = List.of();
@@ -146,6 +148,7 @@ public final class PlayerService {
 		state = State.CONNECTED;
 		message = e.getMessage();
 		if (e.status() == 404) {
+			contextUri = "";
 			playback = new Playback(Track.EMPTY, false, 0L, Util.getMillis(), lastVolume, false,
 					Playback.RepeatMode.OFF, false, "", e.getMessage());
 		}
@@ -166,6 +169,14 @@ public final class PlayerService {
 			}
 			if (device.has("name")) deviceName = device.get("name").getAsString();
 		}
+		String context = "";
+		if (json.has("context") && json.get("context").isJsonObject()) {
+			JsonObject contextObject = json.getAsJsonObject("context");
+			if (contextObject.has("uri") && !contextObject.get("uri").isJsonNull()) {
+				context = contextObject.get("uri").getAsString();
+			}
+		}
+		contextUri = context;
 		boolean shuffle = json.has("shuffle_state") && json.get("shuffle_state").getAsBoolean();
 		String repeat = json.has("repeat_state") ? json.get("repeat_state").getAsString() : "off";
 		return new Playback(track, playing, progress, Util.getMillis(), volume, shuffle,
@@ -894,6 +905,22 @@ public final class PlayerService {
 
 	public String message() {
 		return message;
+	}
+
+	/** URI of the playlist / album / artist / collection Spotify is playing from, or "" when unknown. */
+	public String contextUri() {
+		return contextUri;
+	}
+
+	/** True when Spotify reports it is playing from {@code item} (Liked Songs maps to the user's collection). */
+	public boolean isPlayingFrom(LibraryItem item) {
+		if (item == null) return false;
+		String context = contextUri;
+		if (context.isBlank()) return false;
+		if (item.kind() == LibraryItem.Kind.LIKED) {
+			return context.endsWith(":collection") || context.startsWith("spotify:collection");
+		}
+		return !item.uri().isBlank() && context.equals(item.uri());
 	}
 
 	public Playback playback() {

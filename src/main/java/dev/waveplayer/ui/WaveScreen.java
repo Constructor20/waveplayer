@@ -229,8 +229,8 @@ public final class WaveScreen extends Screen {
 				playback.shuffle() ? palette.accent() : 0x99FFFFFF);
 		Draw.previous(g, previousX - iconSize / 2, controlY - iconSize / 2, iconSize, 0xFFDADAE1);
 		Draw.circle(g, center, controlY, playRadius, palette.accent());
-		if (playback.playing()) Draw.pause(g, center - playRadius / 2 + 1, controlY - playRadius / 2, playRadius - 2, 0xFF111115);
-		else Draw.play(g, center - playRadius / 2 + 2, controlY - playRadius / 2, playRadius - 3, 0xFF111115);
+		if (playback.playing()) Draw.pauseCentered(g, center, controlY, playRadius - 2, 0xFF111115);
+		else Draw.playCentered(g, center, controlY, playRadius - 3, 0xFF111115);
 		Draw.next(g, nextX - iconSize / 2, controlY - iconSize / 2, iconSize, 0xFFDADAE1);
 		Draw.repeat(g, repeatX - iconSize / 2, controlY - iconSize / 2, iconSize,
 				playback.repeat() != Playback.RepeatMode.OFF ? palette.accent() : 0x99FFFFFF);

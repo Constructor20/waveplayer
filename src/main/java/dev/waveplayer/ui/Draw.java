@@ -151,6 +151,15 @@ public final class Draw {
 		icon(g, PAUSE, x, y, size, color);
 	}
 
+	/** Play glyph centred on (cx, cy), nudged right a touch so the triangle looks optically centred. */
+	public static void playCentered(GuiGraphicsExtractor g, int cx, int cy, int size, int color) {
+		icon(g, PLAY, cx - size / 2 + Math.max(1, size / 10), cy - size / 2, size, color);
+	}
+
+	public static void pauseCentered(GuiGraphicsExtractor g, int cx, int cy, int size, int color) {
+		icon(g, PAUSE, cx - size / 2, cy - size / 2, size, color);
+	}
+
 	public static void next(GuiGraphicsExtractor g, int x, int y, int size, int color) {
 		icon(g, NEXT, x, y, size, color);
 	}
