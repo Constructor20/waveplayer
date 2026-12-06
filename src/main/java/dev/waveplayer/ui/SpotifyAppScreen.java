@@ -837,7 +837,9 @@ public final class SpotifyAppScreen extends Screen {
 		String fittedName = Draw.fit(client.font, collection.name(), Math.max(30, (int) (infoW / scale)));
 		Draw.scaledText(g, client.font, fittedName, infoX, artY + 20, scale, TEXT, false);
 		int subtitleY = artY + 24 + Math.round(client.font.lineHeight * scale);
-		String subtitle = liked ? collection.tracks().size() + " songs" : collection.subtitle();
+		int total = Math.max(WavePlayerClient.BROWSE.collectionTotal(), collection.tracks().size());
+		String subtitle = liked ? String.format(java.util.Locale.ROOT, "%,d songs", total).replace(',', ' ')
+				: collection.subtitle();
 		Draw.text(g, client.font, Draw.fit(client.font, subtitle == null ? "" : subtitle, infoW),
 				infoX, subtitleY, MUTED);
 
@@ -853,7 +855,7 @@ public final class SpotifyAppScreen extends Screen {
 		int listY = buttonY + 46;
 		if (WavePlayerClient.BROWSE.collectionLoading()) {
 			Draw.text(g, client.font, "Loading tracks...", contentX + 8, listY + 8, MUTED);
-			maxScroll = Math.max(0, listY + 40 - contentBottom);
+			maxScroll = Math.max(0, listY + 40 + scroll - contentBottom);
 			return;
 		}
 		String message = collection.message();
@@ -872,7 +874,7 @@ public final class SpotifyAppScreen extends Screen {
 						: "No playable tracks were returned for this collection.",
 						contentX + 8, rowsY + 8, MUTED);
 			}
-			maxScroll = Math.max(0, rowsY + 40 - contentBottom);
+			maxScroll = Math.max(0, rowsY + 40 + scroll - contentBottom);
 			scroll = Mth.clamp(scroll, 0, maxScroll);
 			return;
 		}
@@ -906,8 +908,14 @@ public final class SpotifyAppScreen extends Screen {
 			if (!busy) addHit(moreX, moreY, moreWidth, 30, WavePlayerClient.BROWSE::loadMoreCollection);
 			end = moreY + 36;
 		}
-		maxScroll = Math.max(0, end - contentBottom + 16);
+		maxScroll = Math.max(0, end + scroll - contentBottom + 16);
 		scroll = Mth.clamp(scroll, 0, maxScroll);
+		// Infinite scroll: fetch the next page once the last rows come into view.
+		if (WavePlayerClient.BROWSE.collectionHasMore() && !WavePlayerClient.BROWSE.collectionLoadingMore()
+				&& WavePlayerClient.BROWSE.collectionMessage().isBlank()
+				&& rowsY + tracks.size() * 44 < contentBottom + 44 * 8) {
+			WavePlayerClient.BROWSE.loadMoreCollection();
+		}
 	}
 
 	private void drawArtist(GuiGraphicsExtractor g, Minecraft client, PlayerService player, Playback playback,

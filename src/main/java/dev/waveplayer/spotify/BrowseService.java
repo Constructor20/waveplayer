@@ -244,6 +244,10 @@ public final class BrowseService {
 		return collection.source() != null && collectionOffset > 0 && collectionOffset < collectionTotal;
 	}
 
+	public int collectionTotal() {
+		return collectionTotal;
+	}
+
 	public String collectionMessage() {
 		return collectionMessage;
 	}
