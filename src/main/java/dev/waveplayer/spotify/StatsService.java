@@ -33,9 +33,13 @@ public final class StatsService {
 		return thread;
 	});
 	private final Map<Range, Stats> cache = new EnumMap<>(Range.class);
+	private static final long ERROR_RETRY_MS = 15_000L;
+	private final WaveConfig config;
 	private volatile Range loadingRange;
+	private String scopesSeen = "";
 
 	public StatsService(WaveConfig config) {
+		this.config = config;
 		this.api = new SpotifyApi(config);
 	}
 
@@ -44,8 +48,16 @@ public final class StatsService {
 	}
 
 	public synchronized Stats get(Range range) {
+		// A reconnect that grants new scopes makes every cached error (403 "insufficient scope") obsolete.
+		String scopes = config.grantedScopes == null ? "" : config.grantedScopes;
+		if (!scopes.equals(scopesSeen)) {
+			scopesSeen = scopes;
+			cache.clear();
+		}
 		Stats stats = cache.get(range);
-		boolean stale = stats == null || System.currentTimeMillis() - stats.loadedAt() > CACHE_MS;
+		long age = stats == null ? Long.MAX_VALUE : System.currentTimeMillis() - stats.loadedAt();
+		boolean failed = stats != null && !stats.message().isBlank();
+		boolean stale = stats == null || age > CACHE_MS || (failed && age > ERROR_RETRY_MS);
 		if (stale && loadingRange != range) load(range);
 		return stats;
 	}

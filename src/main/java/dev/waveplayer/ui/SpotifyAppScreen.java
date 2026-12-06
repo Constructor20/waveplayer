@@ -1397,6 +1397,12 @@ public final class SpotifyAppScreen extends Screen {
 		Track track = playback.track();
 		if (art != null) Draw.art(g, art.coverId(), artSize, artX, artY);
 		else Draw.artPlaceholder(g, artX, artY, artSize, 7, palette);
+		if (playback.hasTrack() && inside(mouseX, mouseY, artX, artY, artSize, artSize)) {
+			// Like Spotify: hovering the cover offers to expand into the big now-playing view.
+			Draw.roundedRect(g, artX, artY, artSize, artSize, 6, 0x99000000);
+			Draw.circle(g, artX + artSize / 2, artY + artSize / 2, 11, 0xE6FFFFFF);
+			Draw.chevron(g, artX + artSize / 2 - 6, artY + artSize / 2 - 6, 12, PLAY_DARK, false);
+		}
 
 		int leftWidth = Math.min(270, Math.max(150, width / 3));
 		int textX = artX + artSize + 11;
@@ -1491,8 +1497,17 @@ public final class SpotifyAppScreen extends Screen {
 		int queueX = volumeX1 - 42;
 		boolean queueHover = inside(mouseX, mouseY, queueX - 10, y + h / 2 - 10, 20, 20);
 		if (queueHover) Draw.circle(g, queueX, y + h / 2, 10, 0x18FFFFFF);
-		Draw.queue(g, queueX - 7, y + h / 2 - 7, 14, queueHover ? TEXT : MUTED);
+		Draw.queue(g, queueX - 7, y + h / 2 - 7, 14, queueHover ? TEXT : page == Page.QUEUE ? SPOTIFY : MUTED);
 		addHit(queueX - 10, y + h / 2 - 10, 20, 20, this::openQueue);
+
+		// Big now-playing view (cover, synced lyrics, up next): the full-screen player from before.
+		if (width >= 560) {
+			int expandX = queueX - 30;
+			boolean expandHover = inside(mouseX, mouseY, expandX - 10, y + h / 2 - 10, 20, 20);
+			if (expandHover) Draw.circle(g, expandX, y + h / 2, 10, 0x18FFFFFF);
+			Draw.chevron(g, expandX - 6, y + h / 2 - 6, 12, expandHover ? TEXT : MUTED, false);
+			addHit(expandX - 10, y + h / 2 - 10, 20, 20, this::openNowPlaying);
+		}
 	}
 
 	private void drawCompactPlayerBar(GuiGraphicsExtractor g, Minecraft client, PlayerService player, Playback playback,
