@@ -816,7 +816,7 @@ public final class SpotifyAppScreen extends Screen {
 					int rowY = y + i * 44;
 					int index = i;
 					trackRow(g, client, player, playback, tracks.get(i), i, contentX, rowY, contentW,
-							rowY >= contentTop && rowY + 44 <= contentBottom,
+							rowVisible(rowY),
 							() -> player.playLiked(uris(tracks), index), mouseX, mouseY);
 				}
 				y += tracks.size() * 44;
@@ -907,7 +907,7 @@ public final class SpotifyAppScreen extends Screen {
 					: uriContext ? () -> player.playContextAt(collection.uri(), track.uri())
 					: () -> player.playUri(track.uri(), false);
 			trackRow(g, client, player, playback, track, i, contentX, rowY, contentW,
-					rowY >= contentTop && rowY + 44 <= contentBottom, play, mouseX, mouseY);
+					rowVisible(rowY), play, mouseX, mouseY);
 		}
 		int end = rowsY + tracks.size() * 44;
 		if (WavePlayerClient.BROWSE.collectionHasMore()) {
@@ -994,7 +994,7 @@ public final class SpotifyAppScreen extends Screen {
 					int rowY = y + i * 44;
 					int index = i;
 					trackRow(g, client, player, playback, popular.get(i), i, contentX, rowY, contentW,
-							rowY >= contentTop && rowY + 44 <= contentBottom,
+							rowVisible(rowY),
 							() -> player.playUris(uris(popular), index), mouseX, mouseY);
 				}
 				y += popular.size() * 44 + 18;
@@ -1054,7 +1054,7 @@ public final class SpotifyAppScreen extends Screen {
 			int rowY = songsY + i * 44;
 			Track track = songs.get(i);
 			trackRow(g, client, player, playback, track, i, songsX, rowY, songsW,
-					rowY >= contentTop && rowY + 44 <= contentBottom, () -> player.playUri(track.uri(), false),
+					rowVisible(rowY), () -> player.playUri(track.uri(), false),
 					mouseX, mouseY);
 		}
 		y = Math.max(y + blockH, songsY + shownSongs * 44) + 18;
@@ -1074,7 +1074,7 @@ public final class SpotifyAppScreen extends Screen {
 				Track episode = new Track("", item.uri(), item.title(), item.subtitle(), "", item.artUrl(),
 						item.durationMs(), true, item.explicit());
 				trackRow(g, client, player, playback, episode, i, contentX, rowY, contentW,
-						rowY >= contentTop && rowY + 44 <= contentBottom, () -> player.playUri(item.uri(), false),
+						rowVisible(rowY), () -> player.playUri(item.uri(), false),
 						mouseX, mouseY);
 			}
 			y += episodes.size() * 44 + 18;
@@ -1168,7 +1168,7 @@ public final class SpotifyAppScreen extends Screen {
 	}
 
 	private int gridColumns() {
-		return Math.max(2, Math.min(6, Math.max(1, (contentW + 10) / 165)));
+		return Math.max(2, Math.min(7, (contentW + 10) / 140));
 	}
 
 	private void sectionAt(GuiGraphicsExtractor g, Minecraft client, String title, int x, int width, int y) {
@@ -1272,7 +1272,8 @@ public final class SpotifyAppScreen extends Screen {
 	private void trackRow(GuiGraphicsExtractor g, Minecraft client, PlayerService player, Playback playback,
 						  Track track, int index, int x, int y, int width, boolean fullyVisible, Runnable play,
 						  int mouseX, int mouseY) {
-		boolean hover = fullyVisible && inside(mouseX, mouseY, x, y, width, 44);
+		boolean hover = fullyVisible && mouseY >= contentTop && mouseY < contentBottom
+				&& inside(mouseX, mouseY, x, y, width, 44);
 		if (hover) Draw.roundedRect(g, x, y, width, 44, 7, 0x16FFFFFF);
 		boolean current = playback.hasTrack() && playback.track().uri().equals(track.uri());
 		String number = String.valueOf(index + 1);
@@ -1306,7 +1307,7 @@ public final class SpotifyAppScreen extends Screen {
 					albumX, y + 18, MUTED);
 		}
 		Draw.text(g, client.font, duration, durationX, y + 18, MUTED);
-		boolean queueHover = fullyVisible && inside(mouseX, mouseY, queueX - 8, y + 10, 26, 26);
+		boolean queueHover = hover && inside(mouseX, mouseY, queueX - 8, y + 10, 26, 26);
 		if (queueHover) Draw.circle(g, queueX + 6, y + 22, 11, 0x20FFFFFF);
 		Draw.queue(g, queueX, y + 16, 12, queueHover ? TEXT : hover ? MUTED : FAINT);
 		if (fullyVisible) {
@@ -1810,8 +1811,20 @@ public final class SpotifyAppScreen extends Screen {
 	}
 
 	private void addHit(int x, int y, int width, int height, Runnable action) {
-		if (contentHits && (y < contentTop || y + height > contentBottom)) return;
+		if (contentHits) {
+			// Clip to the scrolling viewport so a partly visible card stays clickable on its visible part.
+			int top = Math.max(y, contentTop);
+			int bottom = Math.min(y + height, contentBottom);
+			if (bottom - top < 6) return;
+			y = top;
+			height = bottom - top;
+		}
 		hits.add(new Hit(x, y, width, height, action));
+	}
+
+	/** A 44px track row counts as interactive as soon as a usable slice of it is on screen. */
+	private boolean rowVisible(int rowY) {
+		return rowY + 44 > contentTop + 8 && rowY < contentBottom - 8;
 	}
 
 	private static boolean inside(double mouseX, double mouseY, int x, int y, int width, int height) {
