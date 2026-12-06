@@ -358,6 +358,7 @@ public final class BrowseService {
 			String art = item.artUrl();
 			String genres = "";
 			String error = "";
+			List<Track> popular = List.of();
 			List<LibraryItem> albums = new ArrayList<>();
 			List<LibraryItem> singles = new ArrayList<>();
 			List<LibraryItem> compilations = new ArrayList<>();
@@ -382,8 +383,13 @@ public final class BrowseService {
 				error = friendly(e, "Couldn't load this artist's releases.");
 				LOGGER.warn("Artist releases failed for {}: {}", item.name(), error);
 			}
+			try {
+				popular = loadPopular(item.id(), name);
+			} catch (Exception e) {
+				LOGGER.debug("Popular tracks unavailable for {}: {}", name, e.getMessage());
+			}
 			if (version != artistVersion.get()) return;
-			artist = new ArtistPage(item, name, genres, art, List.copyOf(albums), List.copyOf(singles),
+			artist = new ArtistPage(item, name, genres, art, popular, List.copyOf(albums), List.copyOf(singles),
 					List.copyOf(compilations), false, false, error);
 			artistLoading = false;
 			refreshFollowing(item, version);
@@ -412,10 +418,7 @@ public final class BrowseService {
 				loaded = false;
 			} catch (Exception e) {
 				if (version == artistVersion.get()) {
-					ArtistPage reverted = artist.withFollowing(!target);
-					artist = new ArtistPage(reverted.source(), reverted.name(), reverted.genres(), reverted.artUrl(),
-							reverted.albums(), reverted.singles(), reverted.compilations(), reverted.following(),
-							true, friendly(e, "Couldn't update this artist."));
+					artist = artist.withFollowing(!target).withMessage(friendly(e, "Couldn't update this artist."));
 				}
 			} finally {
 				followBusy = false;
@@ -433,6 +436,33 @@ public final class BrowseService {
 		} catch (Exception e) {
 			LOGGER.debug("Follow state unavailable for {}: {}", item.name(), e.getMessage());
 		}
+	}
+
+	/** Top tracks replacement: search the artist's catalogue and keep tracks this artist is credited on. */
+	private List<Track> loadPopular(String artistId, String artistName) throws Exception {
+		String query = "artist:\"" + artistName.replace("\"", "") + "\"";
+		JsonObject json = api.get("/search?q=" + SpotifyApi.enc(query) + "&type=track&limit=10");
+		JsonArray items = array(object(json, "tracks"), "items");
+		List<Track> found = new ArrayList<>();
+		if (items == null) return List.of();
+		for (JsonElement element : items) {
+			if (found.size() >= 5) break;
+			if (!element.isJsonObject()) continue;
+			JsonObject track = element.getAsJsonObject();
+			if (!credits(track, artistId)) continue;
+			Track parsed = Track.fromJson(track);
+			if (!parsed.uri().isBlank()) found.add(parsed);
+		}
+		return List.copyOf(found);
+	}
+
+	private static boolean credits(JsonObject track, String artistId) {
+		JsonArray artists = array(track, "artists");
+		if (artists == null) return false;
+		for (JsonElement artist : artists) {
+			if (artist.isJsonObject() && artistId.equals(string(artist.getAsJsonObject(), "id"))) return true;
+		}
+		return false;
 	}
 
 	private List<Release> loadArtistReleases(String artistId) throws Exception {
@@ -596,7 +626,7 @@ public final class BrowseService {
 				Track parsed = Track.fromJson(element.getAsJsonObject());
 				if (parsed.uri().isBlank()) continue;
 				tracks.add(new Track(parsed.id(), parsed.uri(), parsed.name(), parsed.artists(), item.name(),
-						item.artUrl(), parsed.durationMs(), parsed.episode(), parsed.explicit()));
+						item.artUrl(), parsed.durationMs(), parsed.episode(), parsed.explicit(), parsed.artistId()));
 			}
 		}
 		int next = offset + (items == null ? 0 : items.size());

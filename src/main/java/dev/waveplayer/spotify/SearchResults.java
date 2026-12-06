@@ -8,8 +8,20 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
-public record SearchResults(String query, List<SearchItem> items) {
+public record SearchResults(String query, List<SearchItem> items, List<Track> tracks) {
 	public static final SearchResults EMPTY = new SearchResults("", List.of());
+
+	public SearchResults(String query, List<SearchItem> items) {
+		this(query, items, List.of());
+	}
+
+	public List<SearchItem> of(SearchItem.Kind kind) {
+		List<SearchItem> found = new ArrayList<>();
+		for (SearchItem item : items) {
+			if (item.kind() == kind) found.add(item);
+		}
+		return found;
+	}
 
 	public boolean isEmpty() {
 		return items.isEmpty();
@@ -17,16 +29,18 @@ public record SearchResults(String query, List<SearchItem> items) {
 
 	public static SearchResults fromJson(String query, JsonObject json) {
 		List<SearchItem> items = new ArrayList<>();
+		List<Track> trackList = new ArrayList<>();
 		if (json == null) return new SearchResults(query, List.of());
 
 		JsonArray tracks = items(json, "tracks");
 		if (tracks != null) {
 			int count = 0;
 			for (JsonElement element : tracks) {
-				if (count >= 8) break;
+				if (count >= 10) break;
 				if (!element.isJsonObject()) continue;
 				Track track = Track.fromJson(element.getAsJsonObject());
 				if (track.uri().isBlank()) continue;
+				trackList.add(track);
 				String subtitle = track.artists();
 				if (!track.album().isBlank() && !track.episode()) subtitle += " · " + track.album();
 				items.add(new SearchItem(SearchItem.Kind.TRACK, track.uri(), track.name(), subtitle,
@@ -54,7 +68,7 @@ public record SearchResults(String query, List<SearchItem> items) {
 		if (albums != null) {
 			int count = 0;
 			for (JsonElement element : albums) {
-				if (count >= 4) break;
+				if (count >= 10) break;
 				if (!element.isJsonObject()) continue;
 				JsonObject album = element.getAsJsonObject();
 				String uri = string(album, "uri");
@@ -74,7 +88,7 @@ public record SearchResults(String query, List<SearchItem> items) {
 		if (artists != null) {
 			int count = 0;
 			for (JsonElement element : artists) {
-				if (count >= 4) break;
+				if (count >= 10) break;
 				if (!element.isJsonObject()) continue;
 				JsonObject artist = element.getAsJsonObject();
 				String uri = string(artist, "uri");
@@ -95,7 +109,7 @@ public record SearchResults(String query, List<SearchItem> items) {
 		if (playlists != null) {
 			int count = 0;
 			for (JsonElement element : playlists) {
-				if (count >= 4) break;
+				if (count >= 10) break;
 				if (!element.isJsonObject()) continue;
 				JsonObject playlist = element.getAsJsonObject();
 				String uri = string(playlist, "uri");
@@ -115,7 +129,7 @@ public record SearchResults(String query, List<SearchItem> items) {
 		if (shows != null) {
 			int count = 0;
 			for (JsonElement element : shows) {
-				if (count >= 4) break;
+				if (count >= 10) break;
 				if (!element.isJsonObject()) continue;
 				JsonObject show = element.getAsJsonObject();
 				String uri = string(show, "uri");
@@ -132,7 +146,7 @@ public record SearchResults(String query, List<SearchItem> items) {
 			}
 		}
 
-		return new SearchResults(query, List.copyOf(items));
+		return new SearchResults(query, List.copyOf(items), List.copyOf(trackList));
 	}
 
 	private static JsonArray items(JsonObject parent, String key) {

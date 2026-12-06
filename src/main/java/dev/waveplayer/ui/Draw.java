@@ -286,7 +286,8 @@ public final class Draw {
 	}
 
 	public static void centered(GuiGraphicsExtractor g, Font font, String text, int centerX, int y, int color) {
-		g.centeredText(font, text, centerX, y, color);
+		// No drop shadow: vanilla centeredText shadows dark labels on light buttons into a blurry double.
+		g.text(font, text, centerX - font.width(text) / 2, y, color, false);
 	}
 
 	public static void scaledText(GuiGraphicsExtractor g, Font font, String text, int x, int y, float scale, int color, boolean shadow) {

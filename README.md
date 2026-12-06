@@ -13,7 +13,9 @@ Wave Player uses the official Spotify Web API and Spotify Connect. It does not u
 - Now-playing card with album artwork, progress, queue and device picker.
 - Synced lyrics.
 - Library browsing: playlists, albums, artists, liked songs, recently played and podcasts.
-- Search across tracks, albums, artists, playlists, shows and episodes.
+- In-app search with a top result, songs, artists, albums, playlists, podcasts and episodes.
+- Artist pages: popular tracks, albums, singles/EPs, compilations and follow/unfollow.
+- Spotify-style sidebar with your playlists, followed artists and saved albums.
 - Podcast support through `/me/shows` and `/me/episodes`.
 - Fully customizable in-game mini player:
   - 9 anchors, drag-to-move, corner resize and keyboard nudging.

@@ -16,9 +16,24 @@ public record Track(
 		String artUrl,
 		long durationMs,
 		boolean episode,
-		boolean explicit
+		boolean explicit,
+		String artistId
 ) {
 	public static final Track EMPTY = new Track("", "", "Nothing playing", "Spotify", "", "", 0L, false, false);
+
+	public Track(String id, String uri, String name, String artists, String album, String artUrl, long durationMs,
+				 boolean episode, boolean explicit) {
+		this(id, uri, name, artists, album, artUrl, durationMs, episode, explicit, "");
+	}
+
+	/** The main artist as a library item, or null when the track has no Spotify artist (episodes, local files). */
+	public LibraryItem artistItem() {
+		if (episode || artistId == null || artistId.isBlank()) return null;
+		String main = artists == null ? "" : artists;
+		int comma = main.indexOf(", ");
+		if (comma > 0) main = main.substring(0, comma);
+		return new LibraryItem(LibraryItem.Kind.ARTIST, artistId, "spotify:artist:" + artistId, main, "Artist", "");
+	}
 
 	public static Track fromJson(JsonObject json) {
 		if (json == null || json.isJsonNull()) return EMPTY;
@@ -32,6 +47,7 @@ public record Track(
 
 		String artists;
 		String album;
+		String artistId = "";
 		String art = "";
 		if (episode) {
 			artists = string(json, "show");
@@ -47,6 +63,7 @@ public record Track(
 			if (artistArray != null) {
 				for (JsonElement artist : artistArray) {
 					if (artist.isJsonObject()) {
+						if (artistId.isBlank()) artistId = string(artist.getAsJsonObject(), "id");
 						String artistName = string(artist.getAsJsonObject(), "name");
 						if (!artistName.isBlank()) names.add(artistName);
 					}
@@ -59,7 +76,7 @@ public record Track(
 		}
 		if (art.isBlank()) art = imageUrl(json.get("images"));
 		boolean explicit = json.has("explicit") && json.get("explicit").isJsonPrimitive() && json.get("explicit").getAsBoolean();
-		return new Track(id, uri, name, artists, album, art, duration, episode, explicit);
+		return new Track(id, uri, name, artists, album, art, duration, episode, explicit, artistId);
 	}
 
 	public String shortArtists() {

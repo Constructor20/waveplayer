@@ -10,19 +10,26 @@ import dev.waveplayer.spotify.LibraryCollection;
 import dev.waveplayer.spotify.LibraryItem;
 import dev.waveplayer.spotify.Playback;
 import dev.waveplayer.spotify.PlayerService;
+import dev.waveplayer.spotify.SearchItem;
+import dev.waveplayer.spotify.SearchResults;
 import dev.waveplayer.spotify.Track;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.input.CharacterEvent;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.Mth;
 import net.minecraft.util.Util;
+import org.lwjgl.glfw.GLFW;
 
 import java.time.LocalTime;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Deque;
 import java.util.List;
+import java.util.Locale;
 
 public final class SpotifyAppScreen extends Screen {
 	private static final int SPOTIFY = 0xFF1ED760;
@@ -35,8 +42,19 @@ public final class SpotifyAppScreen extends Screen {
 	private Page page = Page.HOME;
 	private int filter;
 	private int scroll;
-	private int artistScroll;
-	private boolean collectionFromArtist;
+	private final Deque<Nav> history = new ArrayDeque<>();
+	private final List<LibraryItem> sidebarScratch = new ArrayList<>();
+	private int sidebarFilter;
+	private int sidebarScroll;
+	private int sidebarMaxScroll;
+	private int sidebarX;
+	private int sidebarW;
+	private int sidebarListTop;
+	private int sidebarListBottom;
+	private String query = WavePlayerClient.PLAYER.searchQuery();
+	private String lastSubmitted = query;
+	private boolean searchFocused;
+	private long searchTypedAt;
 	private int maxScroll;
 	private boolean sawToken;
 	private boolean draggingVolume;
@@ -109,6 +127,10 @@ public final class SpotifyAppScreen extends Screen {
 		mainW = Math.max(140, width - mainX - 6);
 		mainH = Math.max(120, height - barHeight - mainY - 5);
 
+		if (page == Page.SEARCH && searchTypedAt > 0 && Util.getMillis() - searchTypedAt > 400L) {
+			searchTypedAt = 0;
+			if (!query.trim().equals(lastSubmitted)) submitSearch();
+		}
 		drawSidebar(g, client, player, playback, sidebarWidth, width, height, barHeight, mouseX, mouseY);
 		drawMain(g, client, player, playback, palette, mouseX, mouseY);
 		drawPlayerBar(g, client, player, playback, art, palette, width, height, barHeight, mouseX, mouseY);
@@ -210,6 +232,7 @@ public final class SpotifyAppScreen extends Screen {
 	private void drawSidebar(GuiGraphicsExtractor g, Minecraft client, PlayerService player, Playback playback,
 							 int sidebarWidth, int width, int height, int barHeight, int mouseX, int mouseY) {
 		if (sidebarWidth < 100) {
+			sidebarW = 0;
 			drawCompactSidebar(g, client, sidebarWidth, height, barHeight, mouseX, mouseY);
 			return;
 		}
@@ -224,60 +247,133 @@ public final class SpotifyAppScreen extends Screen {
 
 		int navY = y + 50;
 		navButton(g, client, "Home", 0, page == Page.HOME, false, x + 8, navY, w - 16,
-				mouseX, mouseY, () -> {
-					page = Page.HOME;
-					scroll = 0;
-				});
-		navButton(g, client, "Search", 3, false, false, x + 8, navY + 30, w - 16,
+				mouseX, mouseY, () -> goTo(Page.HOME));
+		navButton(g, client, "Search", 3, page == Page.SEARCH, false, x + 8, navY + 30, w - 16,
 				mouseX, mouseY, this::openSearch);
-		navButton(g, client, "Your Library", 1, page == Page.LIBRARY, false, x + 8, navY + 60, w - 16,
+
+		// Library panel: header, filter chips and a scrollable list, like Spotify's sidebar.
+		int panelY = navY + 66;
+		g.fill(x + 12, panelY - 6, x + w - 12, panelY - 5, 0x12FFFFFF);
+		navButton(g, client, "Your Library", 1, page == Page.LIBRARY, false, x + 8, panelY, w - 16,
 				mouseX, mouseY, () -> {
-					page = Page.LIBRARY;
-					scroll = 0;
+					goTo(Page.LIBRARY);
 					WavePlayerClient.BROWSE.load(true);
 				});
 
-		int listTop = navY + 104;
-		int bottom = y + h - 94;
-		Draw.text(g, client.font, "YOUR LIBRARY", x + 18, listTop - 20, FAINT);
-		List<LibraryItem> playlists = WavePlayerClient.BROWSE.playlists();
-		int shortcutCount = 1 + playlists.size();
-		int available = Math.max(0, (bottom - listTop) / 24);
-		for (int i = 0; i < Math.min(shortcutCount, available); i++) {
-			LibraryItem item = i == 0 ? WavePlayerClient.BROWSE.likedItem() : playlists.get(i - 1);
-			int rowY = listTop + i * 24;
-			boolean hover = inside(mouseX, mouseY, x + 8, rowY, w - 16, 22);
-			if (hover) Draw.roundedRect(g, x + 8, rowY, w - 16, 22, 6, 0x20FFFFFF);
-			boolean liked = item.kind() == LibraryItem.Kind.LIKED;
-			drawCover(g, item.artUrl(), 18, x + 12, rowY + 2, 4, Palette.FALLBACK, liked);
-			String label = Draw.fit(client.font, item.name(), w - 54);
-			Draw.text(g, client.font, label, x + 36, rowY + 7, hover ? TEXT : 0xB8FFFFFF);
-			addHit(x + 8, rowY, w - 16, 22, () -> openItem(item));
-		}
-		if (WavePlayerClient.BROWSE.loading() && WavePlayerClient.BROWSE.playlists().isEmpty()) {
-			Draw.text(g, client.font, "Loading...", x + 18, listTop + 3, FAINT);
+		String[] chips = {"Playlists", "Artists", "Albums"};
+		int chipY = panelY + 34;
+		int chipH = 18;
+		int textWidth = 0;
+		for (String chip : chips) textWidth += client.font.width(chip);
+		int pad = Mth.clamp((w - 24 - textWidth - 8) / chips.length, 6, 14);
+		int chipX = x + 12;
+		for (int i = 0; i < chips.length; i++) {
+			int chipW = client.font.width(chips[i]) + pad;
+			boolean active = sidebarFilter == i;
+			boolean hover = inside(mouseX, mouseY, chipX, chipY, chipW, chipH);
+			Draw.roundedRect(g, chipX, chipY, chipW, chipH, 9, active ? 0xF2FFFFFF : hover ? 0x2AFFFFFF : 0x1AFFFFFF);
+			Draw.text(g, client.font, chips[i], chipX + pad / 2, chipY + 5, active ? 0xFF111114 : 0xCCFFFFFF);
+			int target = i;
+			addHit(chipX, chipY, chipW, chipH, () -> {
+				sidebarFilter = target;
+				sidebarScroll = 0;
+			});
+			chipX += chipW + 4;
 		}
 
 		int footer = y + h - 10;
+		int listTop = chipY + chipH + 8;
+		int listBottom = footer - 64;
+		sidebarX = x;
+		sidebarW = w;
+		sidebarListTop = listTop;
+		sidebarListBottom = listBottom;
+		List<LibraryItem> items = sidebarItems();
+		int rowH = 32;
+		sidebarMaxScroll = Math.max(0, items.size() * rowH - (listBottom - listTop));
+		sidebarScroll = Mth.clamp(sidebarScroll, 0, sidebarMaxScroll);
+		if (listBottom - listTop >= rowH) {
+			g.enableScissor(x + 2, listTop, x + w - 2, listBottom);
+			int first = Math.max(0, sidebarScroll / rowH);
+			int last = Math.min(items.size() - 1, (sidebarScroll + listBottom - listTop) / rowH);
+			for (int i = first; i <= last; i++) {
+				LibraryItem item = items.get(i);
+				int rowY = listTop + i * rowH - sidebarScroll;
+				boolean visible = rowY >= listTop && rowY + rowH <= listBottom;
+				boolean open = isOpen(item);
+				boolean hover = visible && inside(mouseX, mouseY, x + 8, rowY + 1, w - 16, rowH - 2);
+				if (open || hover) {
+					Draw.roundedRect(g, x + 8, rowY + 1, w - 16, rowH - 2, 6, open ? 0x1FFFFFFF : 0x14FFFFFF);
+				}
+				drawCover(g, item.artUrl(), 24, x + 12, rowY + 4, 4, Palette.FALLBACK,
+						item.kind() == LibraryItem.Kind.LIKED);
+				int textW = w - 56;
+				Draw.text(g, client.font, Draw.fit(client.font, item.name(), textW), x + 42, rowY + 7,
+						open ? SPOTIFY : hover ? TEXT : 0xD8FFFFFF);
+				Draw.text(g, client.font, Draw.fit(client.font, sidebarSubtitle(item), textW), x + 42, rowY + 18,
+						FAINT);
+				if (visible) addHit(x + 8, rowY + 1, w - 16, rowH - 2, () -> openItem(item));
+			}
+			g.disableScissor();
+			if (items.isEmpty()) {
+				boolean busy = WavePlayerClient.BROWSE.loading();
+				Draw.text(g, client.font, busy ? "Loading..." : "Nothing here yet.", x + 18, listTop + 6, FAINT);
+			}
+			if (sidebarMaxScroll > 0) {
+				int trackH = listBottom - listTop;
+				int thumb = Math.max(18, Math.round(trackH * (trackH / (float) (trackH + sidebarMaxScroll))));
+				int thumbY = listTop + Math.round((trackH - thumb) * (sidebarScroll / (float) sidebarMaxScroll));
+				Draw.roundedRect(g, x + w - 6, thumbY, 2, thumb, 1, 0x55FFFFFF);
+			}
+		}
+
 		boolean settingsHover = inside(mouseX, mouseY, x + 8, footer - 26, w - 16, 26);
 		if (settingsHover) Draw.roundedRect(g, x + 8, footer - 26, w - 16, 26, 7, 0x18FFFFFF);
 		Draw.gear(g, x + 14, footer - 21, 15, settingsHover ? TEXT : MUTED);
-		Draw.text(g, client.font, "Settings", x + 37, footer - 20, settingsHover ? TEXT : MUTED);
+		Draw.text(g, client.font, "Settings", x + 37, footer - 17, settingsHover ? TEXT : MUTED);
 		addHit(x + 8, footer - 26, w - 16, 26, () -> openSettings(true));
 
+		g.fill(x + 12, footer - 62, x + w - 12, footer - 61, 0x12FFFFFF);
 		boolean deviceHover = inside(mouseX, mouseY, x + 8, footer - 58, w - 16, 28);
 		if (deviceHover) Draw.roundedRect(g, x + 8, footer - 58, w - 16, 28, 7, 0x18FFFFFF);
-		Draw.speaker(g, x + 14, footer - 53, 15, deviceHover ? TEXT : MUTED);
+		Draw.speaker(g, x + 14, footer - 52, 15, deviceHover ? TEXT : MUTED);
 		String device = playback.deviceName();
 		String shownDevice = Draw.fit(client.font, device == null || device.isBlank() ? "No device" : device,
 				w - 64);
-		Draw.text(g, client.font, "Listening on", x + 37, footer - 55, FAINT);
-		Draw.text(g, client.font, shownDevice, x + 37, footer - 44, deviceHover ? TEXT : MUTED);
+		Draw.text(g, client.font, "Listening on", x + 37, footer - 54, FAINT);
+		Draw.text(g, client.font, shownDevice, x + 37, footer - 43, deviceHover ? TEXT : MUTED);
 		addHit(x + 8, footer - 58, w - 16, 28, this::openDevices);
+	}
 
-		if (height > 500) {
-			Draw.text(g, client.font, "H  hide HUD   F  search", x + 16, y + h - 86, 0x2EFFFFFF);
+	private List<LibraryItem> sidebarItems() {
+		return switch (sidebarFilter) {
+			case 1 -> WavePlayerClient.BROWSE.artists();
+			case 2 -> WavePlayerClient.BROWSE.albums();
+			default -> {
+				sidebarScratch.clear();
+				sidebarScratch.add(WavePlayerClient.BROWSE.likedItem());
+				sidebarScratch.addAll(WavePlayerClient.BROWSE.playlists());
+				yield sidebarScratch;
+			}
+		};
+	}
+
+	private static String sidebarSubtitle(LibraryItem item) {
+		if (item.kind() == LibraryItem.Kind.ARTIST) return "Artist";
+		if (item.kind() == LibraryItem.Kind.LIKED) return "Playlist";
+		return item.subtitle() == null ? "" : item.subtitle();
+	}
+
+	private boolean isOpen(LibraryItem item) {
+		if (page == Page.ARTIST) {
+			LibraryItem source = WavePlayerClient.BROWSE.artist().source();
+			return source != null && item.kind() == LibraryItem.Kind.ARTIST && source.id().equals(item.id());
 		}
+		if (page == Page.COLLECTION) {
+			LibraryItem source = WavePlayerClient.BROWSE.collection().source();
+			return source != null && source.kind() == item.kind() && source.id().equals(item.id());
+		}
+		return false;
 	}
 
 	private void drawCompactSidebar(GuiGraphicsExtractor g, Minecraft client, int sidebarWidth,
@@ -290,14 +386,10 @@ public final class SpotifyAppScreen extends Screen {
 		Draw.logo(g, x + 16, y + 14, 24, 24, SPOTIFY);
 
 		int navY = y + 52;
-		compactNav(g, 0, page == Page.HOME, x + 8, navY, w - 16, mouseX, mouseY, () -> {
-			page = Page.HOME;
-			scroll = 0;
-		});
-		compactNav(g, 3, false, x + 8, navY + 34, w - 16, mouseX, mouseY, this::openSearch);
+		compactNav(g, 0, page == Page.HOME, x + 8, navY, w - 16, mouseX, mouseY, () -> goTo(Page.HOME));
+		compactNav(g, 3, page == Page.SEARCH, x + 8, navY + 34, w - 16, mouseX, mouseY, this::openSearch);
 		compactNav(g, 1, page == Page.LIBRARY, x + 8, navY + 68, w - 16, mouseX, mouseY, () -> {
-			page = Page.LIBRARY;
-			scroll = 0;
+			goTo(Page.LIBRARY);
 			WavePlayerClient.BROWSE.load(true);
 		});
 
@@ -377,7 +469,9 @@ public final class SpotifyAppScreen extends Screen {
 		} else if (page == Page.LIBRARY) {
 			drawLibrary(g, client, player, playback, palette, mouseX, mouseY);
 		} else if (page == Page.ARTIST) {
-			drawArtist(g, client, player, palette, mouseX, mouseY);
+			drawArtist(g, client, player, playback, palette, mouseX, mouseY);
+		} else if (page == Page.SEARCH) {
+			drawSearch(g, client, player, playback, mouseX, mouseY);
 		} else {
 			drawCollection(g, client, player, playback, palette, mouseX, mouseY);
 		}
@@ -387,44 +481,41 @@ public final class SpotifyAppScreen extends Screen {
 	}
 
 	private void drawMainHeader(GuiGraphicsExtractor g, Minecraft client, Playback playback, int mouseX, int mouseY) {
-		int titleX = mainX + 20;
-		if (page == Page.COLLECTION || page == Page.ARTIST) {
-			int backX = mainX + 23;
-			int backY = mainY + 27;
-			boolean backHover = inside(mouseX, mouseY, backX - 13, backY - 13, 26, 26);
-			Draw.circle(g, backX, backY, 13, backHover ? 0x2EFFFFFF : 0x1AFFFFFF);
-			Draw.back(g, backX - 5, backY - 5, 10, TEXT);
-			addHit(backX - 13, backY - 13, 26, 26, this::goBack);
-			titleX = mainX + 44;
-		}
-		String title = switch (page) {
-			case HOME -> "Home";
-			case LIBRARY -> "Your Library";
-			case COLLECTION -> collectionTitle();
-			case ARTIST -> "Artist";
-		};
-		Draw.scaledText(g, client.font, Draw.fit(client.font, title, Math.max(60, mainW / 3)), titleX,
-				mainY + 17, 1.35f, TEXT, false);
-
 		int closeX = mainX + mainW - 24;
 		int closeY = mainY + 27;
+		int titleX = mainX + 20;
+		if (!history.isEmpty() || page == Page.COLLECTION || page == Page.ARTIST) {
+			int backX = mainX + 23;
+			boolean backHover = inside(mouseX, mouseY, backX - 13, closeY - 13, 26, 26);
+			Draw.circle(g, backX, closeY, 13, backHover ? 0x2EFFFFFF : 0x1AFFFFFF);
+			Draw.back(g, backX - 5, closeY - 5, 10, TEXT);
+			addHit(backX - 13, closeY - 13, 26, 26, this::goBack);
+			titleX = mainX + 44;
+		}
+
 		boolean closeHover = inside(mouseX, mouseY, closeX - 12, closeY - 12, 24, 24);
 		Draw.circle(g, closeX, closeY, 12, closeHover ? 0x2EFFFFFF : 0x12FFFFFF);
 		Draw.close(g, closeX - 5, closeY - 5, 10, closeHover ? TEXT : MUTED);
 		addHit(closeX - 12, closeY - 12, 24, 24, this::onClose);
 
-		boolean wideSearch = mainW > 520;
+		boolean searchPage = page == Page.SEARCH;
+		boolean wideSearch = !searchPage && mainW > 520;
 		int searchX = closeX - 34;
-		if (wideSearch) {
+		int titleRight = mainX + mainW / 2;
+		if (searchPage) {
+			// no search button: the header itself becomes the search field
+		} else if (wideSearch) {
 			int pillWidth = Math.min(280, Math.max(150, mainW / 3));
 			int pillX = mainX + (mainW - pillWidth) / 2;
 			int pillY = closeY - 12;
 			boolean pillHover = inside(mouseX, mouseY, pillX, pillY, pillWidth, 24);
 			Draw.roundedRect(g, pillX, pillY, pillWidth, 24, 12, pillHover ? 0x33FFFFFF : 0x1FFFFFFF);
-			Draw.search(g, pillX + 10, pillY + 5, 13, pillHover ? TEXT : MUTED);
-			Draw.text(g, client.font, "Search", pillX + 30, pillY + 7, pillHover ? TEXT : MUTED);
-			Draw.text(g, client.font, "Ctrl+F", pillX + pillWidth - 40, pillY + 7, FAINT);
+			Draw.search(g, pillX + 10, pillY + 6, 12, pillHover ? TEXT : MUTED);
+			Draw.text(g, client.font, "Search", pillX + 30, pillY + 8, pillHover ? TEXT : MUTED);
+			String hint = "Ctrl+F";
+			Draw.text(g, client.font, hint, pillX + pillWidth - 12 - client.font.width(hint), pillY + 8, FAINT);
 			addHit(pillX, pillY, pillWidth, 24, this::openSearch);
+			titleRight = pillX - 12;
 		} else {
 			boolean searchHover = inside(mouseX, mouseY, searchX - 12, closeY - 12, 24, 24);
 			Draw.circle(g, searchX, closeY, 12, searchHover ? 0x2EFFFFFF : 0x12FFFFFF);
@@ -432,18 +523,36 @@ public final class SpotifyAppScreen extends Screen {
 			addHit(searchX - 12, closeY - 12, 24, 24, this::openSearch);
 		}
 
-		int settingsX = (wideSearch ? closeX : searchX) - 34;
+		int settingsX = (wideSearch || searchPage ? closeX : searchX) - 34;
 		boolean settingsHover = inside(mouseX, mouseY, settingsX - 12, closeY - 12, 24, 24);
 		Draw.circle(g, settingsX, closeY, 12, settingsHover ? 0x2EFFFFFF : 0x12FFFFFF);
 		Draw.gear(g, settingsX - 5, closeY - 5, 10, settingsHover ? TEXT : MUTED);
 		addHit(settingsX - 12, closeY - 12, 24, 24, () -> openSettings(true));
 
-		if (mainW > 760) {
+		if (searchPage) {
+			drawSearchField(g, client, titleX, closeY - 13, settingsX - 20 - titleX, mouseX, mouseY);
+		} else {
+			if (!wideSearch) titleRight = settingsX - 20;
+			String title = switch (page) {
+				case HOME -> "Home";
+				case LIBRARY -> "Your Library";
+				case COLLECTION -> collectionTitle();
+				case ARTIST -> WavePlayerClient.BROWSE.artist().name();
+				case SEARCH -> "Search";
+			};
+			float scale = 1.35f;
+			int titleY = closeY - Math.round(client.font.lineHeight * scale / 2f) + 1;
+			Draw.scaledText(g, client.font,
+					Draw.fit(client.font, title, Math.max(40, (int) ((titleRight - titleX) / scale))), titleX,
+					titleY, scale, TEXT, false);
+		}
+
+		if (!searchPage && mainW > 760) {
 			String device = playback.deviceName();
 			String shown = Draw.fit(client.font, device == null || device.isBlank() ? "No device" : device, 110);
 			int deviceX = settingsX - 26 - client.font.width(shown);
-			boolean deviceHover = inside(mouseX, mouseY, deviceX - 8, closeY - 10, client.font.width(shown) + 16, 20);
-			Draw.speaker(g, deviceX - 17, closeY - 5, 10, deviceHover ? TEXT : MUTED);
+			boolean deviceHover = inside(mouseX, mouseY, deviceX - 20, closeY - 12, client.font.width(shown) + 30, 24);
+			Draw.speaker(g, deviceX - 17, closeY - 6, 12, deviceHover ? TEXT : MUTED);
 			Draw.text(g, client.font, shown, deviceX, closeY - 4, deviceHover ? TEXT : MUTED);
 			addHit(deviceX - 20, closeY - 12, client.font.width(shown) + 30, 24, this::openDevices);
 		}
@@ -451,11 +560,48 @@ public final class SpotifyAppScreen extends Screen {
 		g.fill(mainX + 12, mainY + 54, mainX + mainW - 12, mainY + 55, 0x12FFFFFF);
 	}
 
+	private void drawSearchField(GuiGraphicsExtractor g, Minecraft client, int x, int y, int w, int mouseX, int mouseY) {
+		w = Math.max(100, w);
+		int h = 26;
+		boolean hover = inside(mouseX, mouseY, x, y, w, h);
+		Draw.roundedRect(g, x, y, w, h, 13, searchFocused ? 0x30FFFFFF : hover ? 0x26FFFFFF : 0x1CFFFFFF);
+		if (searchFocused) Draw.roundedOutline(g, x, y, w, h, 13, 0x70FFFFFF);
+		Draw.search(g, x + 10, y + 7, 12, searchFocused ? TEXT : MUTED);
+		boolean clearable = !query.isEmpty();
+		int textW = w - 40 - (clearable ? 22 : 0);
+		String shown = query.isEmpty() ? "What do you want to play?" : fitTail(client, query, textW);
+		Draw.text(g, client.font, shown, x + 30, y + 9, query.isEmpty() ? FAINT : TEXT);
+		if (searchFocused && Util.getMillis() % 1_000L < 520L) {
+			int caretX = x + 30 + (query.isEmpty() ? 0 : client.font.width(shown)) + 1;
+			g.fill(caretX, y + 7, caretX + 1, y + 19, SPOTIFY);
+		}
+		addHit(x, y, w, h, () -> searchFocused = true);
+		if (clearable) {
+			int cx = x + w - 15;
+			int cy = y + h / 2;
+			boolean clearHover = inside(mouseX, mouseY, cx - 9, cy - 9, 18, 18);
+			if (clearHover) Draw.circle(g, cx, cy, 9, 0x26FFFFFF);
+			Draw.close(g, cx - 4, cy - 4, 8, clearHover ? TEXT : MUTED);
+			addHit(cx - 9, cy - 9, 18, 18, () -> {
+				query = "";
+				searchFocused = true;
+				searchTypedAt = 0;
+				submitSearch();
+			});
+		}
+	}
+
+	private static String fitTail(Minecraft client, String text, int width) {
+		if (client.font.width(text) <= width) return text;
+		String tail = text;
+		while (tail.length() > 1 && client.font.width("..." + tail) > width) tail = tail.substring(1);
+		return "..." + tail;
+	}
+
 	private String collectionTitle() {
 		LibraryCollection collection = WavePlayerClient.BROWSE.collection();
 		if (collection.source() == null) return "Collection";
-		return collection.source().kind() == LibraryItem.Kind.LIKED
-				? "Liked Songs" : titleCase(collection.source().kind().label());
+		return collection.source().kind() == LibraryItem.Kind.LIKED ? "Liked Songs" : collection.name();
 	}
 
 	private void drawHome(GuiGraphicsExtractor g, Minecraft client, PlayerService player, Playback playback,
@@ -655,9 +801,10 @@ public final class SpotifyAppScreen extends Screen {
 				int last = Math.min(tracks.size() - 1, (contentBottom - y) / 44 + 1);
 				for (int i = first; i <= last; i++) {
 					int rowY = y + i * 44;
+					int index = i;
 					trackRow(g, client, player, playback, tracks.get(i), i, contentX, rowY, contentW,
-							rowY >= contentTop && rowY + 44 <= contentBottom, false, "", tracks,
-							mouseX, mouseY);
+							rowY >= contentTop && rowY + 44 <= contentBottom,
+							() -> player.playLiked(uris(tracks), index), mouseX, mouseY);
 				}
 				y += tracks.size() * 44;
 			}
@@ -737,9 +884,13 @@ public final class SpotifyAppScreen extends Screen {
 		int last = Math.min(tracks.size() - 1, (contentBottom - rowsY) / 44 + 1);
 		for (int i = first; i <= last; i++) {
 			int rowY = rowsY + i * 44;
-			trackRow(g, client, player, playback, tracks.get(i), i, contentX, rowY, contentW,
-					rowY >= contentTop && rowY + 44 <= contentBottom, liked,
-					uriContext ? collection.uri() : "", tracks, mouseX, mouseY);
+			Track track = tracks.get(i);
+			int index = i;
+			Runnable play = liked ? () -> player.playLiked(uris(tracks), index)
+					: uriContext ? () -> player.playContextAt(collection.uri(), track.uri())
+					: () -> player.playUri(track.uri(), false);
+			trackRow(g, client, player, playback, track, i, contentX, rowY, contentW,
+					rowY >= contentTop && rowY + 44 <= contentBottom, play, mouseX, mouseY);
 		}
 		int end = rowsY + tracks.size() * 44;
 		if (WavePlayerClient.BROWSE.collectionHasMore()) {
@@ -759,8 +910,8 @@ public final class SpotifyAppScreen extends Screen {
 		scroll = Mth.clamp(scroll, 0, maxScroll);
 	}
 
-	private void drawArtist(GuiGraphicsExtractor g, Minecraft client, PlayerService player, Palette palette,
-							int mouseX, int mouseY) {
+	private void drawArtist(GuiGraphicsExtractor g, Minecraft client, PlayerService player, Playback playback,
+							Palette palette, int mouseX, int mouseY) {
 		ArtistPage artist = WavePlayerClient.BROWSE.artist();
 		int artSize = Math.min(152, Math.max(86, contentW / 4));
 		int artX = contentX + 8;
@@ -808,16 +959,199 @@ public final class SpotifyAppScreen extends Screen {
 		if (WavePlayerClient.BROWSE.artistLoading()) {
 			Draw.text(g, client.font, "Loading discography...", contentX + 8, y + 4, MUTED);
 			y += 30;
-		} else if (!artist.hasReleases() && artist.message().isBlank()) {
+		} else if (!artist.hasReleases() && artist.popular().isEmpty() && artist.message().isBlank()) {
 			Draw.text(g, client.font, "Press Play to hear this artist's popular tracks.", contentX + 8, y + 4, MUTED);
 			y += 30;
 		} else {
+			List<Track> popular = artist.popular();
+			if (!popular.isEmpty()) {
+				section(g, client, "Popular", y);
+				y += 26;
+				for (int i = 0; i < popular.size(); i++) {
+					int rowY = y + i * 44;
+					int index = i;
+					trackRow(g, client, player, playback, popular.get(i), i, contentX, rowY, contentW,
+							rowY >= contentTop && rowY + 44 <= contentBottom,
+							() -> player.playUris(uris(popular), index), mouseX, mouseY);
+				}
+				y += popular.size() * 44 + 18;
+			}
 			y = artistSection(g, client, player, "Albums", artist.albums(), y, mouseX, mouseY);
 			y = artistSection(g, client, player, "Singles and EPs", artist.singles(), y, mouseX, mouseY);
 			y = artistSection(g, client, player, "Compilations", artist.compilations(), y, mouseX, mouseY);
 		}
 		maxScroll = Math.max(0, y + scroll - contentBottom + 14);
 		scroll = Mth.clamp(scroll, 0, maxScroll);
+	}
+
+	private void drawSearch(GuiGraphicsExtractor g, Minecraft client, PlayerService player, Playback playback,
+							int mouseX, int mouseY) {
+		int y = contentTop + 8 - scroll;
+		SearchResults results = player.searchResults();
+		if (player.searchLoading()) {
+			loading(g, client, "Searching");
+			maxScroll = 0;
+			return;
+		}
+		if (!player.searchMessage().isBlank()) {
+			Draw.centered(g, client.font, Draw.fit(client.font, player.searchMessage(), contentW - 20),
+					contentX + contentW / 2, contentTop + 70, MUTED);
+			maxScroll = 0;
+			return;
+		}
+		if (results.isEmpty()) {
+			Draw.scaledCenteredText(g, client.font, "Search Spotify", contentX + contentW / 2, contentTop + 56, 1.4f,
+					TEXT, false);
+			Draw.centered(g, client.font, "Songs, artists, albums, playlists and podcasts.",
+					contentX + contentW / 2, contentTop + 80, MUTED);
+			Draw.centered(g, client.font, "Type to search  ·  Esc to go back", contentX + contentW / 2,
+					contentTop + 96, FAINT);
+			maxScroll = 0;
+			return;
+		}
+
+		List<Track> songs = results.tracks();
+		SearchItem top = topResult(results);
+		boolean wide = contentW >= 520;
+		int topW = wide ? Math.min(380, (contentW - 18) * 2 / 5) : contentW;
+		int blockH = 4 * 44;
+		sectionAt(g, client, "Top result", contentX, topW, y);
+		if (wide && !songs.isEmpty()) sectionAt(g, client, "Songs", contentX + topW + 18, contentW - topW - 18, y);
+		y += 26;
+		if (top != null) topResultCard(g, client, player, top, contentX, y, topW, blockH, mouseX, mouseY);
+		int songsX = wide ? contentX + topW + 18 : contentX;
+		int songsW = wide ? contentW - topW - 18 : contentW;
+		int songsY = wide ? y : y + blockH + 16;
+		if (!wide && !songs.isEmpty()) {
+			sectionAt(g, client, "Songs", contentX, contentW, songsY);
+			songsY += 26;
+		}
+		int shownSongs = Math.min(4, songs.size());
+		for (int i = 0; i < shownSongs; i++) {
+			int rowY = songsY + i * 44;
+			Track track = songs.get(i);
+			trackRow(g, client, player, playback, track, i, songsX, rowY, songsW,
+					rowY >= contentTop && rowY + 44 <= contentBottom, () -> player.playUri(track.uri(), false),
+					mouseX, mouseY);
+		}
+		y = Math.max(y + blockH, songsY + shownSongs * 44) + 18;
+
+		y = searchGrid(g, client, player, "Artists", results.of(SearchItem.Kind.ARTIST), y, mouseX, mouseY);
+		y = searchGrid(g, client, player, "Albums", results.of(SearchItem.Kind.ALBUM), y, mouseX, mouseY);
+		y = searchGrid(g, client, player, "Playlists", results.of(SearchItem.Kind.PLAYLIST), y, mouseX, mouseY);
+		y = searchGrid(g, client, player, "Podcasts", results.of(SearchItem.Kind.SHOW), y, mouseX, mouseY);
+
+		List<SearchItem> episodes = results.of(SearchItem.Kind.EPISODE);
+		if (!episodes.isEmpty()) {
+			section(g, client, "Episodes", y);
+			y += 26;
+			for (int i = 0; i < episodes.size(); i++) {
+				SearchItem item = episodes.get(i);
+				int rowY = y + i * 44;
+				Track episode = new Track("", item.uri(), item.title(), item.subtitle(), "", item.artUrl(),
+						item.durationMs(), true, item.explicit());
+				trackRow(g, client, player, playback, episode, i, contentX, rowY, contentW,
+						rowY >= contentTop && rowY + 44 <= contentBottom, () -> player.playUri(item.uri(), false),
+						mouseX, mouseY);
+			}
+			y += episodes.size() * 44 + 18;
+		}
+		maxScroll = Math.max(0, y + scroll - contentBottom + 14);
+		scroll = Mth.clamp(scroll, 0, maxScroll);
+	}
+
+	private SearchItem topResult(SearchResults results) {
+		String q = results.query().toLowerCase(Locale.ROOT).trim();
+		List<SearchItem> artists = results.of(SearchItem.Kind.ARTIST);
+		for (SearchItem artist : artists) {
+			if (artist.title().toLowerCase(Locale.ROOT).equals(q)) return artist;
+		}
+		for (SearchItem item : results.items()) {
+			if (item.title().toLowerCase(Locale.ROOT).equals(q)) return item;
+		}
+		if (!artists.isEmpty() && artists.get(0).title().toLowerCase(Locale.ROOT).contains(q)) return artists.get(0);
+		return results.items().isEmpty() ? null : results.items().get(0);
+	}
+
+	private void topResultCard(GuiGraphicsExtractor g, Minecraft client, PlayerService player, SearchItem item,
+							   int x, int y, int w, int h, int mouseX, int mouseY) {
+		boolean visible = y >= contentTop && y + h <= contentBottom;
+		boolean hover = visible && inside(mouseX, mouseY, x, y, w, h);
+		Draw.roundedRect(g, x, y, w, h, 10, hover ? 0x26FFFFFF : 0x16FFFFFF);
+		int artSize = Math.min(92, h - 76);
+		drawCover(g, item.artUrl(), artSize, x + 16, y + 16, 8, Palette.FALLBACK, false);
+		float scale = 1.8f;
+		int titleY = y + 16 + artSize + 12;
+		String title = Draw.fit(client.font, item.title(), (int) ((w - 32) / scale));
+		Draw.scaledText(g, client.font, title, x + 16, titleY, scale, TEXT, false);
+		int labelY = titleY + Math.round(client.font.lineHeight * scale) + 6;
+		String kind = switch (item.kind()) {
+			case TRACK -> "Song";
+			case EPISODE -> "Episode";
+			case ALBUM -> "Album";
+			case ARTIST -> "Artist";
+			case PLAYLIST -> "Playlist";
+			case SHOW -> "Podcast";
+		};
+		String detail = item.kind() == SearchItem.Kind.ARTIST ? "" : item.subtitle();
+		int pillW = client.font.width(kind) + 12;
+		Draw.roundedRect(g, x + 16, labelY - 3, pillW, 14, 7, 0x40000000);
+		Draw.text(g, client.font, kind, x + 22, labelY, TEXT);
+		if (detail != null && !detail.isBlank()) {
+			Draw.text(g, client.font, Draw.fit(client.font, detail, w - pillW - 90), x + 24 + pillW, labelY, MUTED);
+		}
+		if (!visible) return;
+		Runnable open = item.kind() == SearchItem.Kind.TRACK || item.kind() == SearchItem.Kind.EPISODE
+				? () -> player.playUri(item.uri(), false)
+				: () -> openItem(toLibraryItem(item));
+		addHit(x, y, w, h, open);
+		if (hover) {
+			int cx = x + w - 34;
+			int cy = y + h - 34;
+			boolean playHover = inside(mouseX, mouseY, cx - 20, cy - 20, 40, 40);
+			Draw.circle(g, cx, cy, 21, 0xE6000000);
+			Draw.circle(g, cx, cy, 19, playHover ? 0xFF42EC85 : SPOTIFY);
+			Draw.play(g, cx - 7, cy - 8, 16, PLAY_DARK);
+			addHit(cx - 20, cy - 20, 40, 40, () -> player.playUri(item.uri(), item.context()));
+		}
+	}
+
+	private int searchGrid(GuiGraphicsExtractor g, Minecraft client, PlayerService player, String title,
+						   List<SearchItem> found, int y, int mouseX, int mouseY) {
+		if (found.isEmpty()) return y;
+		List<LibraryItem> items = new ArrayList<>();
+		int limit = gridColumns() * 2;
+		for (SearchItem item : found) {
+			if (items.size() >= limit) break;
+			LibraryItem converted = toLibraryItem(item);
+			if (converted != null) items.add(converted);
+		}
+		return artistSection(g, client, player, title, items, y, mouseX, mouseY);
+	}
+
+	private static LibraryItem toLibraryItem(SearchItem item) {
+		String uri = item.uri() == null ? "" : item.uri();
+		String id = uri.substring(uri.lastIndexOf(':') + 1);
+		if (id.isBlank()) return null;
+		LibraryItem.Kind kind = switch (item.kind()) {
+			case ARTIST -> LibraryItem.Kind.ARTIST;
+			case ALBUM -> LibraryItem.Kind.ALBUM;
+			case PLAYLIST -> LibraryItem.Kind.PLAYLIST;
+			case SHOW -> LibraryItem.Kind.SHOW;
+			default -> null;
+		};
+		if (kind == null) return null;
+		return new LibraryItem(kind, id, uri, item.title(), item.subtitle(), item.artUrl());
+	}
+
+	private int gridColumns() {
+		return Math.max(2, Math.min(6, Math.max(1, (contentW + 10) / 165)));
+	}
+
+	private void sectionAt(GuiGraphicsExtractor g, Minecraft client, String title, int x, int width, int y) {
+		Draw.scaledText(g, client.font, title, x, y + 2, 1.2f, TEXT, false);
+		int lineX = x + Math.round(client.font.width(title) * 1.2f) + 12;
+		if (lineX < x + width) g.fill(lineX, y + 10, x + width, y + 11, 0x12FFFFFF);
 	}
 
 	private int artistSection(GuiGraphicsExtractor g, Minecraft client, PlayerService player, String title,
@@ -834,7 +1168,7 @@ public final class SpotifyAppScreen extends Screen {
 			return startY + 60;
 		}
 		int gap = 10;
-		int columns = Math.max(2, Math.min(6, Math.max(1, (contentW + gap) / 165)));
+		int columns = gridColumns();
 		int cardW = (contentW - gap * (columns - 1)) / columns;
 		int cardH = cardW + 48;
 		int rows = (items.size() + columns - 1) / columns;
@@ -913,13 +1247,14 @@ public final class SpotifyAppScreen extends Screen {
 	}
 
 	private void trackRow(GuiGraphicsExtractor g, Minecraft client, PlayerService player, Playback playback,
-						  Track track, int index, int x, int y, int width, boolean fullyVisible,
-						  boolean likedContext, String contextUri, List<Track> contextTracks, int mouseX, int mouseY) {
+						  Track track, int index, int x, int y, int width, boolean fullyVisible, Runnable play,
+						  int mouseX, int mouseY) {
 		boolean hover = fullyVisible && inside(mouseX, mouseY, x, y, width, 44);
 		if (hover) Draw.roundedRect(g, x, y, width, 44, 7, 0x16FFFFFF);
 		boolean current = playback.hasTrack() && playback.track().uri().equals(track.uri());
+		String number = String.valueOf(index + 1);
 		if (hover) Draw.play(g, x + 12, y + 16, 11, TEXT);
-		else Draw.text(g, client.font, String.valueOf(index + 1), x + 13, y + 18, current ? SPOTIFY : FAINT);
+		else Draw.text(g, client.font, number, x + 18 - client.font.width(number) / 2, y + 18, current ? SPOTIFY : FAINT);
 		drawCover(g, track.artUrl(), 32, x + 30, y + 6, 5, Palette.FALLBACK, false);
 
 		String duration = Draw.time(track.durationMs());
@@ -931,22 +1266,32 @@ public final class SpotifyAppScreen extends Screen {
 		int albumX = x + Math.round(width * 0.64f);
 		int textRight = showAlbum ? albumX - 10 : durationX - 8;
 		int titleWidth = Math.max(40, textRight - (x + 72));
-		Draw.text(g, client.font, Draw.fit(client.font, track.name(), titleWidth), x + 72, y + 9,
-				current ? SPOTIFY : TEXT);
-		Draw.text(g, client.font, Draw.fit(client.font, track.shortArtists(), titleWidth), x + 72, y + 23, MUTED);
-		if (showAlbum) {
-			Draw.text(g, client.font, Draw.fit(client.font, track.album(), x + width - albumX - 70),
-					albumX, y + 17, MUTED);
+		String artists = track.shortArtists();
+		boolean hasArtist = artists != null && !artists.isBlank();
+		String title = Draw.fit(client.font, track.name(), titleWidth);
+		Draw.text(g, client.font, title, x + 72, hasArtist ? y + 9 : y + 18, current ? SPOTIFY : TEXT);
+		if (track.explicit()) {
+			int badgeX = x + 72 + client.font.width(title) + 5;
+			if (badgeX + 9 < textRight) {
+				Draw.roundedRect(g, badgeX, y + 8, 9, 9, 2, 0x40FFFFFF);
+				Draw.text(g, client.font, "E", badgeX + 2, y + 9, 0xDD111114);
+			}
 		}
-		Draw.text(g, client.font, duration, durationX, y + 17, MUTED);
-		Draw.queue(g, queueX, y + 15, 12, hover ? TEXT : FAINT);
+		if (hasArtist) Draw.text(g, client.font, Draw.fit(client.font, artists, titleWidth), x + 72, y + 23, MUTED);
+		if (showAlbum) {
+			Draw.text(g, client.font, Draw.fit(client.font, track.album(), durationX - albumX - 12),
+					albumX, y + 18, MUTED);
+		}
+		Draw.text(g, client.font, duration, durationX, y + 18, MUTED);
+		boolean queueHover = fullyVisible && inside(mouseX, mouseY, queueX - 8, y + 10, 26, 26);
+		if (queueHover) Draw.circle(g, queueX + 6, y + 22, 11, 0x20FFFFFF);
+		Draw.queue(g, queueX, y + 16, 12, queueHover ? TEXT : hover ? MUTED : FAINT);
 		if (fullyVisible) {
-			addHit(x, y, width, 44, () -> {
-				if (likedContext) player.playLiked(uris(contextTracks), index);
-				else if (contextUri != null && !contextUri.isBlank()) player.playContextAt(contextUri, track.uri());
-				else player.playUri(track.uri(), false);
+			addHit(x, y, width, 44, play);
+			addHit(queueX - 8, y + 10, 26, 26, () -> {
+				player.addToQueue(track.uri());
+				WaveHud.notify("Added to queue");
 			});
-			addHit(queueX - 8, y + 10, 26, 26, () -> player.addToQueue(track.uri()));
 		}
 	}
 
@@ -975,14 +1320,20 @@ public final class SpotifyAppScreen extends Screen {
 		int leftWidth = Math.min(270, Math.max(150, width / 3));
 		int textX = artX + artSize + 11;
 		int titleWidth = Math.max(50, leftWidth - artSize - 58);
-		Draw.text(g, client.font, Draw.fit(client.font, track.name(), titleWidth), textX, y + h / 2 - 11,
-				playback.hasTrack() ? TEXT : MUTED);
-		Draw.text(g, client.font, Draw.fit(client.font, track.shortArtists(), titleWidth), textX,
-				y + h / 2 + 3, MUTED);
+		String title = Draw.fit(client.font, track.name(), titleWidth);
+		String artistText = Draw.fit(client.font, track.shortArtists(), titleWidth);
+		Draw.text(g, client.font, title, textX, y + h / 2 - 11, playback.hasTrack() ? TEXT : MUTED);
 		addHit(artX, y + 4, leftWidth, h - 8, this::openNowPlaying);
+		LibraryItem artistItem = playback.hasTrack() ? track.artistItem() : null;
+		int artistW = client.font.width(artistText);
+		boolean artistHover = artistItem != null && inside(mouseX, mouseY, textX - 2, y + h / 2 + 1, artistW + 4, 12);
+		Draw.text(g, client.font, artistText, textX, y + h / 2 + 3, artistHover ? TEXT : MUTED);
+		if (artistHover) g.fill(textX, y + h / 2 + 12, textX + artistW, y + h / 2 + 13, 0xAAFFFFFF);
+		if (artistItem != null) addHit(textX - 2, y + h / 2 + 1, artistW + 4, 12, () -> openArtist(artistItem));
 
 		if (width > 650) {
-			int heartX = x + leftWidth - 20;
+			int textEnd = textX + Math.max(client.font.width(title), artistW);
+			int heartX = Math.min(x + leftWidth - 14, textEnd + 18);
 			int heartY = y + h / 2;
 			boolean heartHover = inside(mouseX, mouseY, heartX - 12, heartY - 12, 24, 24);
 			if (heartHover) Draw.circle(g, heartX, heartY, 12, 0x20FFFFFF);
@@ -1025,8 +1376,8 @@ public final class SpotifyAppScreen extends Screen {
 				playback.hasTrack() ? 0xE6FFFFFF : 0x33FFFFFF);
 		String elapsed = Draw.time(playback.progressNow());
 		String duration = Draw.time(track.durationMs());
-		Draw.text(g, client.font, elapsed, progressX - client.font.width(elapsed) - 8, progressY - 4, FAINT);
-		Draw.text(g, client.font, duration, progressX + progressWidth + 8, progressY - 4, FAINT);
+		Draw.text(g, client.font, elapsed, progressX - client.font.width(elapsed) - 8, progressY - 2, FAINT);
+		Draw.text(g, client.font, duration, progressX + progressWidth + 8, progressY - 2, FAINT);
 		addHit(progressX - 5, progressY - 6, progressWidth + 10, 16, () -> {
 			if (!playback.hasTrack()) return;
 			long target = Math.round(Mth.clamp((mouseX - progressX) / (double) progressWidth, 0, 1)
@@ -1155,31 +1506,72 @@ public final class SpotifyAppScreen extends Screen {
 			openArtist(item);
 			return;
 		}
-		collectionFromArtist = page == Page.ARTIST;
-		if (collectionFromArtist) artistScroll = scroll;
+		if (!item.collection()) {
+			playLibraryItem(WavePlayerClient.PLAYER, item);
+			return;
+		}
+		pushHistory();
 		WavePlayerClient.BROWSE.open(item);
 		page = Page.COLLECTION;
 		scroll = 0;
+		searchFocused = false;
 	}
 
 	/** Opens an artist page; also used by the search screen. */
 	public void openArtist(LibraryItem item) {
 		if (item == null || item.kind() != LibraryItem.Kind.ARTIST) return;
-		WavePlayerClient.BROWSE.closeCollection();
+		pushHistory();
 		WavePlayerClient.BROWSE.openArtist(item);
-		collectionFromArtist = false;
 		page = Page.ARTIST;
 		scroll = 0;
+		searchFocused = false;
+	}
+
+	/** Opens the in-app search page with the field focused; also used by the now-playing screen. */
+	public void showSearch() {
+		openSearch();
+	}
+
+	private void pushHistory() {
+		LibraryItem source = switch (page) {
+			case COLLECTION -> WavePlayerClient.BROWSE.collection().source();
+			case ARTIST -> WavePlayerClient.BROWSE.artist().source();
+			default -> null;
+		};
+		history.push(new Nav(page, scroll, source));
+		while (history.size() > 24) history.removeLast();
+	}
+
+	/** Top-level navigation (sidebar): resets the back stack. */
+	private void goTo(Page target) {
+		history.clear();
+		WavePlayerClient.BROWSE.closeCollection();
+		WavePlayerClient.BROWSE.closeArtist();
+		page = target;
+		scroll = 0;
+		searchFocused = target == Page.SEARCH;
 	}
 
 	private void goBack() {
-		if (page == Page.ARTIST) {
-			WavePlayerClient.BROWSE.closeArtist();
-			page = Page.LIBRARY;
-			scroll = 0;
-		} else {
-			closeCollection();
+		searchFocused = false;
+		Nav previous = history.poll();
+		if (previous == null) {
+			goTo(page == Page.LIBRARY || page == Page.HOME ? Page.HOME : Page.LIBRARY);
+			return;
 		}
+		if (previous.page() == Page.COLLECTION && previous.source() != null) {
+			LibraryItem open = WavePlayerClient.BROWSE.collection().source();
+			if (open == null || !open.id().equals(previous.source().id()) || open.kind() != previous.source().kind()) {
+				WavePlayerClient.BROWSE.open(previous.source());
+			}
+		} else if (previous.page() == Page.ARTIST && previous.source() != null) {
+			LibraryItem open = WavePlayerClient.BROWSE.artist().source();
+			if (open == null || !open.id().equals(previous.source().id())) {
+				WavePlayerClient.BROWSE.openArtist(previous.source());
+			}
+		}
+		page = previous.page();
+		scroll = previous.scroll();
 	}
 
 	private void playLibraryItem(PlayerService player, LibraryItem item) {
@@ -1212,20 +1604,23 @@ public final class SpotifyAppScreen extends Screen {
 		}
 	}
 
-	private void closeCollection() {
-		WavePlayerClient.BROWSE.closeCollection();
-		if (collectionFromArtist && WavePlayerClient.BROWSE.artist().source() != null) {
-			page = Page.ARTIST;
-			scroll = artistScroll;
-		} else {
-			page = Page.LIBRARY;
-			scroll = 0;
-		}
-		collectionFromArtist = false;
-	}
 
 	private void openSearch() {
-		Minecraft.getInstance().gui.setScreen(new WaveSearchScreen(this));
+		if (page != Page.SEARCH) {
+			pushHistory();
+			page = Page.SEARCH;
+			scroll = 0;
+		}
+		searchFocused = true;
+	}
+
+	private void submitSearch() {
+		String q = query.trim();
+		lastSubmitted = q;
+		searchTypedAt = 0;
+		scroll = 0;
+		if (q.isBlank()) WavePlayerClient.PLAYER.clearSearch();
+		else WavePlayerClient.PLAYER.search(q);
 	}
 
 	private void openDevices() {
@@ -1257,6 +1652,7 @@ public final class SpotifyAppScreen extends Screen {
 			WavePlayerClient.PLAYER.setVolume(dragVolume);
 			return true;
 		}
+		searchFocused = false;
 		clickHits(event.x(), event.y());
 		return true;
 	}
@@ -1300,6 +1696,10 @@ public final class SpotifyAppScreen extends Screen {
 
 	@Override
 	public boolean mouseScrolled(double mouseX, double mouseY, double horizontalAmount, double verticalAmount) {
+		if (sidebarW > 0 && inside(mouseX, mouseY, sidebarX, sidebarListTop, sidebarW, sidebarListBottom - sidebarListTop)) {
+			sidebarScroll = (int) Mth.clamp(sidebarScroll - verticalAmount * 32, 0, sidebarMaxScroll);
+			return true;
+		}
 		if (inside(mouseX, mouseY, mainX, contentTop, mainW, contentBottom - contentTop)) {
 			scroll = (int) Mth.clamp(scroll - verticalAmount * 32, 0, maxScroll);
 			return true;
@@ -1308,11 +1708,50 @@ public final class SpotifyAppScreen extends Screen {
 	}
 
 	@Override
+	public boolean charTyped(CharacterEvent event) {
+		if (page != Page.SEARCH || !searchFocused) return super.charTyped(event);
+		int codepoint = event.codepoint();
+		if (codepoint < 32 || codepoint == 127 || query.length() >= 80) return true;
+		query += event.codepointAsString();
+		searchTypedAt = Util.getMillis();
+		return true;
+	}
+
+	@Override
 	public boolean keyPressed(KeyEvent event) {
 		int key = event.key();
 		PlayerService player = WavePlayerClient.PLAYER;
+		boolean control = (event.modifiers() & GLFW.GLFW_MOD_CONTROL) != 0;
+		if (page == Page.SEARCH && searchFocused && WavePlayerClient.CONFIG.hasToken()) {
+			switch (key) {
+				case InputConstants.KEY_ESCAPE -> searchFocused = false;
+				case InputConstants.KEY_RETURN, InputConstants.KEY_NUMPADENTER -> submitSearch();
+				case InputConstants.KEY_BACKSPACE -> {
+					if (control) query = "";
+					else if (!query.isEmpty()) query = query.substring(0, query.offsetByCodePoints(query.length(), -1));
+					searchTypedAt = Util.getMillis();
+				}
+				case InputConstants.KEY_V -> {
+					if (control) {
+						String clipboard = Minecraft.getInstance().keyboardHandler.getClipboard();
+						if (clipboard != null) {
+							String filtered = clipboard.replaceAll("\\p{Cntrl}", "");
+							query = (query + filtered).substring(0, Math.min(80, query.length() + filtered.length()));
+							searchTypedAt = Util.getMillis();
+						}
+					}
+				}
+				default -> {
+				}
+			}
+			return true;
+		}
+		if (control && key == InputConstants.KEY_F) {
+			openSearch();
+			return true;
+		}
 		if (key == InputConstants.KEY_ESCAPE) {
-			if (page == Page.COLLECTION || page == Page.ARTIST) {
+			if (page != Page.HOME && page != Page.LIBRARY || !history.isEmpty()) {
 				goBack();
 				return true;
 			}
@@ -1335,8 +1774,8 @@ public final class SpotifyAppScreen extends Screen {
 			case InputConstants.KEY_F -> openSearch();
 			case InputConstants.KEY_V -> openDevices();
 			case InputConstants.KEY_TAB -> {
-				page = Page.LIBRARY;
-				filter = (filter + 1) % 4;
+				if (page != Page.LIBRARY) goTo(Page.LIBRARY);
+				filter = (filter + 1) % 5;
 				scroll = 0;
 			}
 			case InputConstants.KEY_P -> onClose();
@@ -1374,7 +1813,11 @@ public final class SpotifyAppScreen extends Screen {
 		HOME,
 		LIBRARY,
 		COLLECTION,
-		ARTIST
+		ARTIST,
+		SEARCH
+	}
+
+	private record Nav(Page page, int scroll, LibraryItem source) {
 	}
 
 	private record Hit(int x, int y, int w, int h, Runnable action) {

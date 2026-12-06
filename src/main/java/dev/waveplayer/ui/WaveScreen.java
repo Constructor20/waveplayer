@@ -656,7 +656,9 @@ public final class WaveScreen extends Screen {
 	}
 
 	private void openSearch() {
-		Minecraft.getInstance().gui.setScreen(new WaveSearchScreen(this));
+		SpotifyAppScreen app = parent instanceof SpotifyAppScreen screen ? screen : new SpotifyAppScreen();
+		app.showSearch();
+		Minecraft.getInstance().gui.setScreen(app);
 	}
 
 	private void openDevices() {
