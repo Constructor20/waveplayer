@@ -2,6 +2,7 @@ package dev.waveplayer.ui;
 
 import dev.waveplayer.WavePlayerClient;
 import dev.waveplayer.config.WaveConfig;
+import dev.waveplayer.lyrics.Lyrics;
 import dev.waveplayer.media.ArtCache;
 import dev.waveplayer.media.Palette;
 import dev.waveplayer.spotify.Playback;
@@ -62,6 +63,11 @@ public final class WaveHud implements HudElement {
 			drawConfigured(graphics, graphics.guiWidth(), graphics.guiHeight(), playback);
 		} else {
 			wasVisible = false;
+		}
+		if (config.karaoke && client.player != null && playback.hasTrack()
+				&& !(config.karaokeHideInMenus && client.gui.screen() != null)
+				&& !(config.hudHideWithHud && client.gui.hud.isHidden())) {
+			drawKaraoke(graphics, graphics.guiWidth(), graphics.guiHeight(), playback, visible);
 		}
 		drawToast(graphics);
 	}
@@ -459,6 +465,123 @@ public final class WaveHud implements HudElement {
 				 "bottom_left", "bottom_center", "bottom_right" -> corner;
 			default -> "top_right";
 		};
+	}
+
+	// ---- Karaoke --------------------------------------------------------------------------------------------
+
+	public static int karaokeColor(Palette palette) {
+		WaveConfig config = WavePlayerClient.CONFIG;
+		return switch (config.karaokeColorMode) {
+			case "green" -> 0xFF1ED760;
+			case "white" -> 0xFFFFFFFF;
+			case "pink" -> 0xFFFF6FB5;
+			case "gold" -> 0xFFFFC94D;
+			case "cyan" -> 0xFF4DE1FF;
+			default -> palette.accent();
+		};
+	}
+
+	/**
+	 * Synced lyrics in game: the current line highlighted (optionally filling from left to right as it is sung),
+	 * then the next lines dimmed. Position, size, line count, colour and background come from the config.
+	 */
+	private static void drawKaraoke(GuiGraphicsExtractor g, int screenWidth, int screenHeight, Playback playback,
+									boolean hudShown) {
+		WaveConfig config = WavePlayerClient.CONFIG;
+		Lyrics lyrics = WavePlayerClient.PLAYER.lyrics().current();
+		if (!lyrics.synced() || lyrics.lines().isEmpty()) return;
+		Minecraft client = Minecraft.getInstance();
+		Font font = client.font;
+		long progress = playback.progressNow();
+		int active = lyrics.activeIndex(progress);
+		int count = Mth.clamp(config.karaokeLines, 1, 3);
+		float scale = Mth.clamp(config.karaokeScale, 0.7f, 2.0f);
+		float nextScale = scale * 0.82f;
+
+		String[] texts = new String[count];
+		for (int i = 0; i < count; i++) {
+			int index = (active < 0 ? 0 : active) + i;
+			if (active < 0 && i == 0) {
+				texts[i] = "♪";
+				continue;
+			}
+			if (active < 0) index = i - 1;
+			texts[i] = index < lyrics.lines().size() ? lyrics.lines().get(index).text() : "";
+			if (texts[i] == null || texts[i].isBlank()) texts[i] = i == 0 ? "♪" : "";
+		}
+
+		int maxText = Math.max(80, Math.min(screenWidth - 40, Math.round(460 * scale)));
+		int boxW = 0;
+		for (int i = 0; i < count; i++) {
+			float s = i == 0 ? scale : nextScale;
+			texts[i] = Draw.fit(font, texts[i], Math.round(maxText / s));
+			boxW = Math.max(boxW, Math.round(font.width(texts[i]) * s));
+		}
+		boxW += 24;
+		int firstH = Math.round(font.lineHeight * scale);
+		int nextH = Math.round(font.lineHeight * nextScale);
+		int boxH = 12 + firstH + (count - 1) * (nextH + 4);
+
+		int x;
+		int y;
+		switch (config.karaokePosition) {
+			case "top" -> {
+				x = (screenWidth - boxW) / 2;
+				y = 10;
+			}
+			case "bottom" -> {
+				x = (screenWidth - boxW) / 2;
+				y = screenHeight - 64 - boxH;
+			}
+			default -> {
+				if (hudShown) {
+					HudRect rect = bounds(screenWidth, screenHeight);
+					x = rect.x() + (rect.width() - boxW) / 2;
+					boolean below = rect.y() + rect.height() / 2 < screenHeight / 2;
+					y = below ? rect.y() + rect.height() + 6 : rect.y() - boxH - 6;
+				} else {
+					x = (screenWidth - boxW) / 2;
+					y = 10;
+				}
+			}
+		}
+		y += config.karaokeOffsetY;
+		x = Mth.clamp(x, 2, Math.max(2, screenWidth - boxW - 2));
+		y = Mth.clamp(y, 2, Math.max(2, screenHeight - boxH - 2));
+
+		int background = Math.round(Mth.clamp(config.karaokeBackground, 0f, 1f) * 0xE6);
+		if (background > 0) Draw.roundedRect(g, x, y, boxW, boxH, 9, background << 24 | 0x0B0B0E);
+		boolean shadow = background < 0x60;
+
+		ArtCache.Art art = WavePlayerClient.ART.get(playback.track().artUrl());
+		int color = karaokeColor(art == null ? Palette.FALLBACK : art.palette());
+		int textY = y + 6;
+		String line = texts[0];
+		int lineW = Math.round(font.width(line) * scale);
+		int lineX = x + (boxW - lineW) / 2;
+		if (config.karaokeFill && active >= 0 && !"♪".equals(line)) {
+			long start = lyrics.lines().get(active).timeMs();
+			long end = active + 1 < lyrics.lines().size() ? lyrics.lines().get(active + 1).timeMs()
+					: Math.min(start + 6_000L, Math.max(start + 1, playback.track().durationMs()));
+			// Most of a line is sung before the next timestamp: fill over 85% of the gap.
+			float fraction = Mth.clamp((progress - start) / (float) Math.max(1L, (long) ((end - start) * 0.85f)), 0f, 1f);
+			Draw.scaledText(g, font, line, lineX, textY, scale, 0xB0FFFFFF, shadow);
+			int fillW = Math.round(lineW * fraction);
+			if (fillW > 0) {
+				g.enableScissor(lineX, textY - 2, lineX + fillW, textY + firstH + 2);
+				Draw.scaledText(g, font, line, lineX, textY, scale, color, shadow);
+				g.disableScissor();
+			}
+		} else {
+			Draw.scaledText(g, font, line, lineX, textY, scale, color, shadow);
+		}
+		textY += firstH + 4;
+		for (int i = 1; i < count; i++) {
+			int w = Math.round(font.width(texts[i]) * nextScale);
+			Draw.scaledText(g, font, texts[i], x + (boxW - w) / 2, textY, nextScale, i == 1 ? 0x99FFFFFF : 0x66FFFFFF,
+					shadow);
+			textY += nextH + 4;
+		}
 	}
 
 	public record HudRect(int x, int y, int width, int height) {

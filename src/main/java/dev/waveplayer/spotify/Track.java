@@ -17,13 +17,33 @@ public record Track(
 		long durationMs,
 		boolean episode,
 		boolean explicit,
-		String artistId
+		String artistId,
+		String albumId
 ) {
 	public static final Track EMPTY = new Track("", "", "Nothing playing", "Spotify", "", "", 0L, false, false);
 
 	public Track(String id, String uri, String name, String artists, String album, String artUrl, long durationMs,
 				 boolean episode, boolean explicit) {
-		this(id, uri, name, artists, album, artUrl, durationMs, episode, explicit, "");
+		this(id, uri, name, artists, album, artUrl, durationMs, episode, explicit, "", "");
+	}
+
+	public Track(String id, String uri, String name, String artists, String album, String artUrl, long durationMs,
+				 boolean episode, boolean explicit, String artistId) {
+		this(id, uri, name, artists, album, artUrl, durationMs, episode, explicit, artistId, "");
+	}
+
+	/** The track's album as a library item, or null when unknown (episodes, album-less payloads). */
+	public LibraryItem albumItem() {
+		if (episode || albumId == null || albumId.isBlank()) return null;
+		return new LibraryItem(LibraryItem.Kind.ALBUM, albumId, "spotify:album:" + albumId,
+				album == null || album.isBlank() ? "Album" : album, "Album · " + shortArtists(), artUrl);
+	}
+
+	/** Public open.spotify.com link for sharing / copying. */
+	public String webUrl() {
+		if (uri == null || uri.isBlank()) return "";
+		String[] parts = uri.split(":");
+		return parts.length == 3 ? "https://open.spotify.com/" + parts[1] + "/" + parts[2] : "";
 	}
 
 	/** The main artist as a library item, or null when the track has no Spotify artist (episodes, local files). */
@@ -48,6 +68,7 @@ public record Track(
 		String artists;
 		String album;
 		String artistId = "";
+		String albumId = "";
 		String art = "";
 		if (episode) {
 			artists = string(json, "show");
@@ -72,11 +93,12 @@ public record Track(
 			artists = names.isEmpty() ? "Unknown artist" : String.join(", ", names);
 			JsonObject albumObject = object(json, "album");
 			album = albumObject == null ? "" : string(albumObject, "name");
+			if (albumObject != null) albumId = string(albumObject, "id");
 			if (albumObject != null) art = imageUrl(albumObject.get("images"));
 		}
 		if (art.isBlank()) art = imageUrl(json.get("images"));
 		boolean explicit = json.has("explicit") && json.get("explicit").isJsonPrimitive() && json.get("explicit").getAsBoolean();
-		return new Track(id, uri, name, artists, album, art, duration, episode, explicit, artistId);
+		return new Track(id, uri, name, artists, album, art, duration, episode, explicit, artistId, albumId);
 	}
 
 	public String shortArtists() {

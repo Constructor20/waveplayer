@@ -13,6 +13,8 @@ import dev.waveplayer.spotify.Playback;
 import dev.waveplayer.spotify.PlayerService;
 import dev.waveplayer.spotify.SearchItem;
 import dev.waveplayer.spotify.SearchResults;
+import dev.waveplayer.spotify.SpotifyAuth;
+import dev.waveplayer.spotify.StatsService;
 import dev.waveplayer.spotify.Track;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
@@ -80,8 +82,23 @@ public final class SpotifyAppScreen extends Screen {
 	private int volumeY1;
 	private int volumeY2;
 	private String lastMessage = "";
-	private String notice = "";
-	private long noticeUntil;
+	private volatile String notice = "";
+	private volatile long noticeUntil;
+	private volatile boolean noticeInfo;
+	private final List<ContextHit> contextHits = new ArrayList<>();
+	private final List<Hit> menuHits = new ArrayList<>();
+	private Track menuTrack;
+	private int menuX;
+	private int menuY;
+	private boolean menuPlaylists;
+	private int menuScroll;
+	private int menuBoxX;
+	private int menuBoxY;
+	private int menuBoxW;
+	private int menuBoxH;
+	private StatsService.Range topsRange = StatsService.Range.SHORT;
+	private int topsTab;
+	private boolean topsBySongs;
 
 	public SpotifyAppScreen() {
 		super(Component.literal("Spotify"));
@@ -121,6 +138,8 @@ public final class SpotifyAppScreen extends Screen {
 		ArtCache.Art art = WavePlayerClient.ART.get(playback.track().artUrl());
 		Palette palette = art == null ? Palette.FALLBACK : art.palette();
 		hits.clear();
+		contextHits.clear();
+		menuHits.clear();
 
 		g.fillGradient(0, 0, width, height, 0xFF141419, 0xFF070709);
 		Draw.glow(g, width - 40, -70, 280, Palette.alpha(palette.accent(), 0.10f));
@@ -150,6 +169,7 @@ public final class SpotifyAppScreen extends Screen {
 		drawMain(g, client, player, playback, palette, mouseX, mouseY);
 		drawPlayerBar(g, client, player, playback, art, palette, width, height, barHeight, mouseX, mouseY);
 		drawNotice(g, client, player, width, height, barHeight);
+		drawMenu(g, client, width, height, mouseX, mouseY);
 	}
 
 	private void drawNotice(GuiGraphicsExtractor g, Minecraft client, PlayerService player, int width, int height,
@@ -157,6 +177,7 @@ public final class SpotifyAppScreen extends Screen {
 		String message = player.message();
 		if (!message.isBlank() && !message.equals(lastMessage)) {
 			notice = message;
+			noticeInfo = false;
 			noticeUntil = Util.getMillis() + 6_000L;
 		}
 		lastMessage = message.isBlank() ? "" : message;
@@ -167,7 +188,7 @@ public final class SpotifyAppScreen extends Screen {
 		int x = (width - noticeWidth) / 2;
 		int y = height - barHeight - 34;
 		Draw.roundedGradient(g, x, y, noticeWidth, 26, 12, 0xF2202027, 0xF2101014);
-		Draw.centered(g, client.font, text, x + noticeWidth / 2, y + 9, 0xFFFFD7D7);
+		Draw.centered(g, client.font, text, x + noticeWidth / 2, y + 9, noticeInfo ? TEXT : 0xFFFFD7D7);
 	}
 
 	private void drawDisconnected(GuiGraphicsExtractor g, Minecraft client, int width, int height,
@@ -265,9 +286,11 @@ public final class SpotifyAppScreen extends Screen {
 				mouseX, mouseY, () -> goTo(Page.HOME));
 		navButton(g, client, "Search", 3, page == Page.SEARCH, false, x + 8, navY + 30, w - 16,
 				mouseX, mouseY, this::openSearch);
+		navButton(g, client, "Your Tops", 4, page == Page.TOPS, false, x + 8, navY + 60, w - 16,
+				mouseX, mouseY, () -> goTo(Page.TOPS));
 
 		// Library panel: header, filter chips and a scrollable list, like Spotify's sidebar.
-		int panelY = navY + 66;
+		int panelY = navY + 96;
 		g.fill(x + 12, panelY - 6, x + w - 12, panelY - 5, 0x12FFFFFF);
 		navButton(g, client, "Your Library", 1, page == Page.LIBRARY, false, x + 8, panelY, w - 16,
 				mouseX, mouseY, () -> {
@@ -420,8 +443,9 @@ public final class SpotifyAppScreen extends Screen {
 			goTo(Page.LIBRARY);
 			WavePlayerClient.BROWSE.load(true);
 		});
+		compactNav(g, 4, page == Page.TOPS, x + 8, navY + 102, w - 16, mouseX, mouseY, () -> goTo(Page.TOPS));
 
-		if (h >= 224) {
+		if (h >= 260) {
 			int deviceY = y + h - 70;
 			boolean deviceHover = inside(mouseX, mouseY, x + 8, deviceY, w - 16, 28);
 			if (deviceHover) Draw.roundedRect(g, x + 8, deviceY, w - 16, 28, 7, 0x18FFFFFF);
@@ -433,7 +457,7 @@ public final class SpotifyAppScreen extends Screen {
 			if (settingsHover) Draw.roundedRect(g, x + 8, settingsY, w - 16, 26, 7, 0x18FFFFFF);
 			Draw.gear(g, x + (w - 15) / 2, settingsY + 6, 15, settingsHover ? TEXT : MUTED);
 			addHit(x + 8, settingsY, w - 16, 26, () -> openSettings(true));
-		} else if (h >= 190) {
+		} else if (h >= 226) {
 			int settingsY = y + h - 34;
 			boolean settingsHover = inside(mouseX, mouseY, x + 8, settingsY, w - 16, 26);
 			if (settingsHover) Draw.roundedRect(g, x + 8, settingsY, w - 16, 26, 7, 0x18FFFFFF);
@@ -454,6 +478,7 @@ public final class SpotifyAppScreen extends Screen {
 		switch (icon) {
 			case 0 -> Draw.home(g, iconX, iconY, 13, color);
 			case 1 -> Draw.library(g, iconX, iconY, 13, color);
+			case 4 -> Draw.chart(g, iconX, iconY, 13, color);
 			default -> Draw.search(g, iconX, iconY, 13, color);
 		}
 		addHit(x, y, w, 30, action);
@@ -469,6 +494,7 @@ public final class SpotifyAppScreen extends Screen {
 		switch (icon) {
 			case 0 -> Draw.home(g, x + 12, y + 8, 13, color);
 			case 1 -> Draw.library(g, x + 12, y + 8, 13, color);
+			case 4 -> Draw.chart(g, x + 12, y + 8, 13, color);
 			default -> Draw.search(g, x + 12, y + 8, 13, color);
 		}
 		Draw.text(g, client.font, label, x + 34, y + 10, color);
@@ -502,6 +528,10 @@ public final class SpotifyAppScreen extends Screen {
 			drawSearch(g, client, player, playback, mouseX, mouseY);
 		} else if (page == Page.SETTINGS) {
 			drawSettingsPage(g, client, player, playback, mouseX, mouseY);
+		} else if (page == Page.QUEUE) {
+			drawQueuePage(g, client, player, playback, mouseX, mouseY);
+		} else if (page == Page.TOPS) {
+			drawTopsPage(g, client, player, playback, mouseX, mouseY);
 		} else {
 			drawCollection(g, client, player, playback, palette, mouseX, mouseY);
 		}
@@ -570,6 +600,8 @@ public final class SpotifyAppScreen extends Screen {
 				case ARTIST -> WavePlayerClient.BROWSE.artist().name();
 				case SEARCH -> "Search";
 				case SETTINGS -> "Settings";
+				case QUEUE -> "Queue";
+				case TOPS -> "Your Tops";
 			};
 			float scale = 1.35f;
 			int titleY = closeY - Math.round(client.font.lineHeight * scale / 2f) + 1;
@@ -1255,7 +1287,8 @@ public final class SpotifyAppScreen extends Screen {
 		drawCover(g, item.artUrl(), width, x, y, 8, Palette.FALLBACK, liked);
 		String title = Draw.fit(client.font, item.name(), width - 4);
 		Draw.text(g, client.font, title, x + 2, y + width + 9, TEXT);
-		String subtitle = item.kind() == LibraryItem.Kind.ARTIST ? "Artist" : item.subtitle();
+		String subtitle = item.kind() == LibraryItem.Kind.ARTIST
+				&& (item.subtitle() == null || !item.subtitle().startsWith("#")) ? "Artist" : item.subtitle();
 		String shown = Draw.fit(client.font, subtitle == null ? "" : subtitle, width - 4);
 		Draw.text(g, client.font, shown, x + 2, y + width + 23, MUTED);
 		if (hover) {
@@ -1303,7 +1336,8 @@ public final class SpotifyAppScreen extends Screen {
 		int durationWidth = client.font.width(duration);
 		int right = x + width - 10;
 		int queueX = right - 16;
-		int durationX = queueX - 12 - durationWidth;
+		int dotsX = queueX - 16;
+		int durationX = dotsX - 16 - durationWidth;
 		boolean showAlbum = width > 620 && track.album() != null && !track.album().isBlank();
 		int albumX = x + Math.round(width * 0.64f);
 		int textRight = showAlbum ? albumX - 10 : durationX - 8;
@@ -1328,8 +1362,13 @@ public final class SpotifyAppScreen extends Screen {
 		boolean queueHover = hover && inside(mouseX, mouseY, queueX - 8, y + 10, 26, 26);
 		if (queueHover) Draw.circle(g, queueX + 6, y + 22, 11, 0x20FFFFFF);
 		Draw.queue(g, queueX, y + 16, 12, queueHover ? TEXT : hover ? MUTED : FAINT);
+		boolean dotsHover = hover && inside(mouseX, mouseY, dotsX - 11, y + 11, 22, 22);
+		if (dotsHover) Draw.circle(g, dotsX, y + 22, 11, 0x20FFFFFF);
+		if (hover) Draw.dots(g, dotsX, y + 22, dotsHover ? TEXT : MUTED);
 		if (fullyVisible) {
 			addHit(x, y, width, 44, play);
+			addContextHit(x, y, width, 44, track);
+			if (hover) addHit(dotsX - 11, y + 11, 22, 22, () -> openMenu(track, dotsX - 180, y + 34));
 			addHit(queueX - 8, y + 10, 26, 26, () -> {
 				player.addToQueue(track.uri());
 				WaveHud.notify("Added to queue");
@@ -1680,7 +1719,12 @@ public final class SpotifyAppScreen extends Screen {
 	}
 
 	private void openQueue() {
-		Minecraft.getInstance().gui.setScreen(new WaveScreen(this, 1, false));
+		if (page != Page.QUEUE) {
+			pushHistory();
+			page = Page.QUEUE;
+			scroll = 0;
+		}
+		searchFocused = false;
 	}
 
 	/** {@code true}: the in-app settings page. {@code false}: the Client ID / connection setup screen. */
@@ -1699,6 +1743,526 @@ public final class SpotifyAppScreen extends Screen {
 			scroll = 0;
 		}
 		searchFocused = false;
+	}
+
+	// ---- Context menu --------------------------------------------------------------------------------------
+
+	private void addContextHit(int x, int y, int width, int height, Track track) {
+		if (track == null || track.uri().isBlank()) return;
+		if (contentHits) {
+			int top = Math.max(y, contentTop);
+			int bottom = Math.min(y + height, contentBottom);
+			if (bottom - top < 6) return;
+			y = top;
+			height = bottom - top;
+		}
+		contextHits.add(new ContextHit(x, y, width, height, track));
+	}
+
+	private void openMenu(Track track, int x, int y) {
+		menuTrack = track;
+		menuX = x;
+		menuY = y;
+		menuPlaylists = false;
+		menuScroll = 0;
+	}
+
+	private void closeMenu() {
+		menuTrack = null;
+		menuPlaylists = false;
+	}
+
+	private void toast(String message) {
+		if (message == null || message.isBlank()) return;
+		notice = message;
+		noticeInfo = !message.startsWith("Couldn't") && !message.startsWith("Reconnect");
+		noticeUntil = Util.getMillis() + 3_500L;
+		WaveHud.notify(message);
+	}
+
+	private List<MenuItem> menuItems() {
+		Track track = menuTrack;
+		PlayerService player = WavePlayerClient.PLAYER;
+		List<MenuItem> items = new ArrayList<>();
+		if (menuPlaylists) {
+			items.add(new MenuItem("< Add to playlist", () -> {
+				menuPlaylists = false;
+				menuScroll = 0;
+			}, true, MUTED));
+			items.add(new MenuItem("+ New playlist", () -> WavePlayerClient.BROWSE.createPlaylistWith(track.name(),
+					track.uri(), this::toast), false, SPOTIFY));
+			List<LibraryItem> playlists = WavePlayerClient.BROWSE.editablePlaylists();
+			if (playlists.isEmpty()) {
+				items.add(new MenuItem("No playlists you can edit", () -> {
+				}, true, FAINT));
+			}
+			int visible = 9;
+			menuScroll = Mth.clamp(menuScroll, 0, Math.max(0, playlists.size() - visible));
+			for (int i = menuScroll; i < Math.min(playlists.size(), menuScroll + visible); i++) {
+				LibraryItem playlist = playlists.get(i);
+				items.add(new MenuItem(playlist.name(),
+						() -> WavePlayerClient.BROWSE.addToPlaylist(playlist, track.uri(), this::toast), false, TEXT));
+			}
+			return items;
+		}
+		items.add(new MenuItem("Add to queue", () -> {
+			player.addToQueue(track.uri());
+			toast("Added to queue");
+		}, false, TEXT));
+		items.add(new MenuItem("Add to playlist  >", () -> {
+			menuPlaylists = true;
+			menuScroll = 0;
+		}, true, TEXT));
+		if (!track.episode()) {
+			items.add(new MenuItem("Save to Liked Songs",
+					() -> WavePlayerClient.BROWSE.saveTrack(track.uri(), this::toast), false, TEXT));
+		}
+		LibraryItem artist = track.artistItem();
+		if (artist != null) items.add(new MenuItem("Go to artist", () -> openArtist(artist), false, TEXT));
+		LibraryItem album = track.albumItem();
+		if (album != null) items.add(new MenuItem("Go to album", () -> openItem(album), false, TEXT));
+		String link = track.webUrl();
+		if (!link.isBlank()) {
+			items.add(new MenuItem("Copy song link", () -> {
+				Minecraft.getInstance().keyboardHandler.setClipboard(link);
+				toast("Link copied");
+			}, false, TEXT));
+		}
+		return items;
+	}
+
+	private void drawMenu(GuiGraphicsExtractor g, Minecraft client, int width, int height, int mouseX, int mouseY) {
+		if (menuTrack == null) return;
+		List<MenuItem> items = menuItems();
+		int rowH = 22;
+		int w = 196;
+		int headerH = 30;
+		int h = headerH + items.size() * rowH + 6;
+		int x = Mth.clamp(menuX, 6, Math.max(6, width - w - 6));
+		int y = Mth.clamp(menuY, 6, Math.max(6, height - h - 6));
+		menuBoxX = x;
+		menuBoxY = y;
+		menuBoxW = w;
+		menuBoxH = h;
+		Draw.shadow(g, x, y, w, h, 10);
+		Draw.roundedRect(g, x, y, w, h, 8, 0xFA28282E);
+		drawCover(g, menuTrack.artUrl(), 20, x + 7, y + 5, 3, Palette.FALLBACK, false);
+		Draw.text(g, client.font, Draw.fit(client.font, menuTrack.name(), w - 40), x + 33, y + 11, TEXT);
+		g.fill(x + 6, y + headerH - 1, x + w - 6, y + headerH, 0x1AFFFFFF);
+		int rowY = y + headerH + 3;
+		for (MenuItem item : items) {
+			boolean hover = inside(mouseX, mouseY, x + 3, rowY, w - 6, rowH);
+			if (hover) Draw.roundedRect(g, x + 3, rowY, w - 6, rowH, 5, 0x22FFFFFF);
+			Draw.text(g, client.font, Draw.fit(client.font, item.label(), w - 24), x + 12, rowY + 7,
+					hover && item.color() == MUTED ? TEXT : item.color());
+			menuHits.add(new Hit(x + 3, rowY, w - 6, rowH, () -> {
+				item.action().run();
+				if (!item.keepOpen()) closeMenu();
+			}));
+			rowY += rowH;
+		}
+		if (menuPlaylists && WavePlayerClient.BROWSE.editablePlaylists().size() > 9) {
+			Draw.text(g, client.font, "scroll", x + w - 10 - client.font.width("scroll"), y + 11, FAINT);
+		}
+	}
+
+	private void clickMenu(double mouseX, double mouseY) {
+		for (int i = menuHits.size() - 1; i >= 0; i--) {
+			Hit hit = menuHits.get(i);
+			if (inside(mouseX, mouseY, hit.x(), hit.y(), hit.w(), hit.h())) {
+				hit.action().run();
+				return;
+			}
+		}
+		if (!inside(mouseX, mouseY, menuBoxX, menuBoxY, menuBoxW, menuBoxH)) closeMenu();
+	}
+
+	// ---- Queue page ----------------------------------------------------------------------------------------
+
+	private void drawQueuePage(GuiGraphicsExtractor g, Minecraft client, PlayerService player, Playback playback,
+							   int mouseX, int mouseY) {
+		int y = contentTop + 8 - scroll;
+		section(g, client, "Now playing", y);
+		y += 28;
+		if (playback.hasTrack()) {
+			trackRow(g, client, player, playback, playback.track(), 0, contentX, y, contentW, rowVisible(y),
+					player::togglePlayPause, mouseX, mouseY);
+			y += 46;
+		} else {
+			Draw.text(g, client.font, "Nothing is playing.", contentX + 8, y + 8, MUTED);
+			y += 30;
+		}
+
+		y += 14;
+		section(g, client, "Next up", y);
+		y += 28;
+		List<Track> queue = player.queue();
+		if (queue.isEmpty()) {
+			Draw.text(g, client.font, "Nothing queued. Right-click any song and choose Add to queue.",
+					contentX + 8, y + 8, MUTED);
+			y += 30;
+		} else {
+			for (int i = 0; i < queue.size(); i++) {
+				int index = i;
+				trackRow(g, client, player, playback, queue.get(i), i, contentX, y, contentW, rowVisible(y),
+						() -> {
+							player.skipTo(index);
+							toast(index == 0 ? "Skipping to the next song" : "Jumping " + (index + 1) + " songs ahead");
+						}, mouseX, mouseY);
+				y += 44;
+			}
+		}
+		Draw.text(g, client.font, Draw.fit(client.font,
+				"Click a song to jump to it. Spotify doesn't let apps remove or reorder queued songs.",
+				contentW - 16), contentX + 8, y + 8, FAINT);
+		y += 34;
+
+		List<Track> recent = WavePlayerClient.BROWSE.recent();
+		if (!recent.isEmpty()) {
+			section(g, client, "Recently played", y);
+			y += 28;
+			for (int i = 0; i < Math.min(10, recent.size()); i++) {
+				Track track = recent.get(i);
+				trackRow(g, client, player, playback, track, i, contentX, y, contentW, rowVisible(y),
+						() -> player.playUri(track.uri(), false), mouseX, mouseY);
+				y += 44;
+			}
+		}
+		maxScroll = Math.max(0, y + scroll - contentBottom + 14);
+		scroll = Mth.clamp(scroll, 0, maxScroll);
+	}
+
+	// ---- Tops page -----------------------------------------------------------------------------------------
+
+	private void drawTopsPage(GuiGraphicsExtractor g, Minecraft client, PlayerService player, Playback playback,
+							  int mouseX, int mouseY) {
+		WaveConfig config = WavePlayerClient.CONFIG;
+		int x = contentX;
+		int w = contentW;
+		int y = contentTop + 8 - scroll;
+
+		StatsService.Range[] ranges = StatsService.Range.values();
+		List<String> rangeLabels = new ArrayList<>();
+		for (StatsService.Range range : ranges) rangeLabels.add(range.label());
+		y = chipRow(g, client, x, y, rangeLabels, topsRange.ordinal(), mouseX, mouseY, index -> {
+			topsRange = ranges[index];
+			scroll = 0;
+		});
+		y = chipRow(g, client, x, y + 6,
+				List.of("Overview", "Songs", "Artists", "Albums", "Genres", "Recently played"), topsTab,
+				mouseX, mouseY, index -> {
+					topsTab = index;
+					scroll = 0;
+				});
+		y += 10;
+
+		boolean missingScope = !config.grantedScopes.isBlank() && !SpotifyAuth.hasAllScopes(config.grantedScopes);
+		StatsService.Stats stats = WavePlayerClient.STATS.get(topsRange);
+		if (missingScope) {
+			y = reconnectBanner(g, client, x, w, y,
+					"New permission needed to read your tops and edit playlists.", mouseX, mouseY, player);
+		} else if (stats != null && !stats.message().isBlank()) {
+			y = reconnectBanner(g, client, x, w, y, stats.message(), mouseX, mouseY, player);
+		}
+		if (stats == null) {
+			Draw.text(g, client.font, "Loading your tops" + ".".repeat((int) ((Util.getMillis() / 360L) % 4)),
+					x + 8, y + 10, MUTED);
+			maxScroll = 0;
+			return;
+		}
+		if (stats.topTracks().isEmpty() && stats.topArtists().isEmpty() && topsTab != 5) {
+			if (stats.message().isBlank()) {
+				Draw.text(g, client.font, "Not enough listening yet for " + topsRange.label() + ". Try a longer range.",
+						x + 8, y + 10, MUTED);
+			}
+			maxScroll = Math.max(0, y + 40 + scroll - contentBottom);
+			scroll = Mth.clamp(scroll, 0, maxScroll);
+			return;
+		}
+
+		switch (topsTab) {
+			case 1 -> y = topSongs(g, client, player, playback, stats, stats.topTracks().size(), y, mouseX, mouseY);
+			case 2 -> y = topArtists(g, client, stats, Integer.MAX_VALUE, y, mouseX, mouseY, true);
+			case 3 -> y = topAlbums(g, client, stats, Integer.MAX_VALUE, y, mouseX, mouseY);
+			case 4 -> y = topGenres(g, client, stats, Integer.MAX_VALUE, x, w, y);
+			case 5 -> y = recentlyPlayed(g, client, player, playback, stats, y, mouseX, mouseY);
+			default -> y = topsOverview(g, client, player, playback, stats, y, mouseX, mouseY);
+		}
+		maxScroll = Math.max(0, y + scroll - contentBottom + 14);
+		scroll = Mth.clamp(scroll, 0, maxScroll);
+	}
+
+	private int topsOverview(GuiGraphicsExtractor g, Minecraft client, PlayerService player, Playback playback,
+							 StatsService.Stats stats, int y, int mouseX, int mouseY) {
+		StatsService.Summary summary = stats.summary();
+		String[][] cards = {
+				{duration(summary.totalMs()), "Playtime of your top " + summary.songs()},
+				{String.valueOf(summary.artists()), "Artists in your top songs"},
+				{summary.topDecade() > 0 ? summary.topDecade() + "s" : "-", "Favourite decade"},
+				{summary.explicitPercent() + "%", "Explicit songs"}
+		};
+		int columns = contentW >= 520 ? 4 : 2;
+		int gap = 10;
+		int cardW = (contentW - gap * (columns - 1)) / columns;
+		for (int i = 0; i < cards.length; i++) {
+			int cx = contentX + (i % columns) * (cardW + gap);
+			int cy = y + (i / columns) * 62;
+			Draw.roundedGradient(g, cx, cy, cardW, 54, 10, 0x2A1ED760, 0x101ED760);
+			Draw.scaledText(g, client.font, Draw.fit(client.font, cards[i][0], (int) ((cardW - 20) / 1.6f)),
+					cx + 10, cy + 10, 1.6f, TEXT, false);
+			Draw.text(g, client.font, Draw.fit(client.font, cards[i][1], cardW - 20), cx + 10, cy + 36, MUTED);
+		}
+		y += ((cards.length + columns - 1) / columns) * 62 + 12;
+
+		y = sectionWithLink(g, client, "Top songs", y, mouseX, mouseY, () -> topsTab = 1);
+		y = topSongs(g, client, player, playback, stats, 5, y, mouseX, mouseY) + 10;
+
+		y = sectionWithLink(g, client, "Top artists", y, mouseX, mouseY, () -> topsTab = 2);
+		List<LibraryItem> artists = new ArrayList<>();
+		for (int i = 0; i < Math.min(gridColumns(), stats.topArtists().size()); i++) {
+			LibraryItem artist = stats.topArtists().get(i);
+			artists.add(new LibraryItem(artist.kind(), artist.id(), artist.uri(), artist.name(),
+					"#" + (i + 1) + " · " + artist.subtitle(), artist.artUrl()));
+		}
+		y = itemGrid(g, client, player, artists, y, mouseX, mouseY) + 18;
+
+		if (!stats.topAlbums().isEmpty()) {
+			y = sectionWithLink(g, client, "Top albums", y, mouseX, mouseY, () -> topsTab = 3);
+			List<LibraryItem> albums = new ArrayList<>();
+			for (int i = 0; i < Math.min(gridColumns(), stats.topAlbums().size()); i++) {
+				StatsService.Ranked ranked = stats.topAlbums().get(i);
+				LibraryItem album = ranked.item();
+				albums.add(new LibraryItem(album.kind(), album.id(), album.uri(), album.name(),
+						"#" + (i + 1) + " · " + ranked.count() + (ranked.count() == 1 ? " song" : " songs"),
+						album.artUrl()));
+			}
+			y = itemGrid(g, client, player, albums, y, mouseX, mouseY) + 18;
+		}
+
+		if (!stats.genres().isEmpty()) {
+			y = sectionWithLink(g, client, "Top genres", y, mouseX, mouseY, () -> topsTab = 4);
+			y = topGenres(g, client, stats, 5, contentX, contentW, y) + 14;
+		}
+
+		section(g, client, "Fun facts", y);
+		y += 28;
+		List<String> facts = new ArrayList<>();
+		if (summary.topYear() > 0) facts.add("Your top songs come mostly from " + summary.topYear() + ".");
+		if (summary.oldestTrack() != null) {
+			facts.add("Oldest in your top: " + summary.oldestTrack().name() + " - "
+					+ summary.oldestTrack().shortArtists() + " (" + summary.oldestYear() + ")");
+		}
+		if (summary.newestTrack() != null && summary.newestYear() != summary.oldestYear()) {
+			facts.add("Newest in your top: " + summary.newestTrack().name() + " - "
+					+ summary.newestTrack().shortArtists() + " (" + summary.newestYear() + ")");
+		}
+		if (summary.averageMs() > 0) facts.add("Average song length: " + Draw.time(summary.averageMs()));
+		if (!stats.artistsBySongs().isEmpty()) {
+			StatsService.Ranked loyal = stats.artistsBySongs().get(0);
+			facts.add("Most present artist: " + loyal.item().name() + " with " + loyal.count() + " songs in your top "
+					+ summary.songs() + ".");
+		}
+		for (String fact : facts) {
+			Draw.text(g, client.font, Draw.fit(client.font, fact, contentW - 30), contentX + 18, y + 4, MUTED);
+			Draw.circle(g, contentX + 9, y + 8, 2, SPOTIFY);
+			y += 18;
+		}
+		return y + 10;
+	}
+
+	private int topSongs(GuiGraphicsExtractor g, Minecraft client, PlayerService player, Playback playback,
+						 StatsService.Stats stats, int limit, int y, int mouseX, int mouseY) {
+		List<Track> tracks = stats.topTracks();
+		int count = Math.min(limit, tracks.size());
+		for (int i = 0; i < count; i++) {
+			int index = i;
+			if (y + 44 > contentTop - 44 && y < contentBottom + 44) {
+				trackRow(g, client, player, playback, tracks.get(i), i, contentX, y, contentW, rowVisible(y),
+						() -> player.playUris(uris(tracks), index), mouseX, mouseY);
+			}
+			y += 44;
+		}
+		return y;
+	}
+
+	private int topArtists(GuiGraphicsExtractor g, Minecraft client, StatsService.Stats stats, int limit, int y,
+						   int mouseX, int mouseY, boolean switcher) {
+		if (switcher) {
+			y = chipRow(g, client, contentX, y, List.of("Spotify ranking", "Songs in your top"), topsBySongs ? 1 : 0,
+					mouseX, mouseY, index -> topsBySongs = index == 1) + 8;
+		}
+		if (topsBySongs && switcher) {
+			List<StatsService.Ranked> ranked = stats.artistsBySongs();
+			for (int i = 0; i < Math.min(limit, ranked.size()); i++) {
+				StatsService.Ranked entry = ranked.get(i);
+				LibraryItem artist = artistWithArt(entry.item(), stats);
+				y = rankedRow(g, client, i + 1, artist.artUrl(), artist.name(), "Artist",
+						entry.count() + (entry.count() == 1 ? " song" : " songs"), y, mouseX, mouseY,
+						() -> openArtist(artist));
+			}
+			return y;
+		}
+		List<LibraryItem> artists = stats.topArtists();
+		for (int i = 0; i < Math.min(limit, artists.size()); i++) {
+			LibraryItem artist = artists.get(i);
+			y = rankedRow(g, client, i + 1, artist.artUrl(), artist.name(), artist.subtitle(), "", y, mouseX, mouseY,
+					() -> openArtist(artist));
+		}
+		return y;
+	}
+
+	/** Track artists have no image; borrow it from the top-artists list when the artist is there. */
+	private static LibraryItem artistWithArt(LibraryItem artist, StatsService.Stats stats) {
+		for (LibraryItem known : stats.topArtists()) {
+			if (known.id().equals(artist.id())) return known;
+		}
+		return artist;
+	}
+
+	private int topAlbums(GuiGraphicsExtractor g, Minecraft client, StatsService.Stats stats, int limit, int y,
+						  int mouseX, int mouseY) {
+		List<StatsService.Ranked> albums = stats.topAlbums();
+		for (int i = 0; i < Math.min(limit, albums.size()); i++) {
+			StatsService.Ranked entry = albums.get(i);
+			LibraryItem album = entry.item();
+			y = rankedRow(g, client, i + 1, album.artUrl(), album.name(), album.subtitle().replace("Album · ", ""),
+					entry.count() + (entry.count() == 1 ? " song" : " songs"), y, mouseX, mouseY,
+					() -> openItem(album));
+		}
+		return y;
+	}
+
+	private int topGenres(GuiGraphicsExtractor g, Minecraft client, StatsService.Stats stats, int limit, int x, int w,
+						  int y) {
+		List<StatsService.Genre> genres = stats.genres();
+		if (genres.isEmpty()) {
+			Draw.text(g, client.font, "Spotify didn't return genres for your top artists.", x + 8, y + 8, MUTED);
+			return y + 28;
+		}
+		int max = Math.max(1, genres.get(0).score());
+		int labelW = Math.min(180, w / 3);
+		for (int i = 0; i < Math.min(limit, genres.size()); i++) {
+			StatsService.Genre genre = genres.get(i);
+			String rank = String.valueOf(i + 1);
+			Draw.text(g, client.font, rank, x + 12 - client.font.width(rank) / 2, y + 8, i < 3 ? SPOTIFY : FAINT);
+			Draw.text(g, client.font, Draw.fit(client.font, titleCase(genre.name()), labelW - 8), x + 28, y + 8, TEXT);
+			int barX = x + 28 + labelW;
+			int barW = Math.max(4, Math.round((w - 40 - labelW) * genre.score() / (float) max));
+			Draw.roundedRect(g, barX, y + 6, w - 40 - labelW, 10, 5, 0x12FFFFFF);
+			Draw.roundedRect(g, barX, y + 6, barW, 10, 5, i < 3 ? SPOTIFY : 0x881ED760);
+			y += 24;
+		}
+		return y;
+	}
+
+	private int recentlyPlayed(GuiGraphicsExtractor g, Minecraft client, PlayerService player, Playback playback,
+							   StatsService.Stats stats, int y, int mouseX, int mouseY) {
+		List<StatsService.Played> recent = stats.recent();
+		if (recent.isEmpty()) {
+			Draw.text(g, client.font, "Nothing played recently.", contentX + 8, y + 8, MUTED);
+			return y + 30;
+		}
+		for (int i = 0; i < recent.size(); i++) {
+			StatsService.Played played = recent.get(i);
+			Track source = played.track();
+			// Show when it was played where the album usually goes.
+			Track shown = new Track(source.id(), source.uri(), source.name(), source.artists(),
+					StatsService.ago(played.playedAt()), source.artUrl(), source.durationMs(), source.episode(),
+					source.explicit(), source.artistId(), source.albumId());
+			if (y + 44 > contentTop - 44 && y < contentBottom + 44) {
+				trackRow(g, client, player, playback, shown, i, contentX, y, contentW, rowVisible(y),
+						() -> player.playUri(source.uri(), false), mouseX, mouseY);
+			}
+			y += 44;
+		}
+		return y;
+	}
+
+	private int rankedRow(GuiGraphicsExtractor g, Minecraft client, int rank, String art, String title,
+						  String subtitle, String right, int y, int mouseX, int mouseY, Runnable open) {
+		int h = 50;
+		int x = contentX;
+		int w = contentW;
+		if (y + h < contentTop - h || y > contentBottom + h) return y + h;
+		boolean hover = rowVisible(y) && settingsHover(mouseX, mouseY, x, y, w, h);
+		if (hover) Draw.roundedRect(g, x, y, w, h, 7, 0x16FFFFFF);
+		String number = String.valueOf(rank);
+		Draw.text(g, client.font, number, x + 16 - client.font.width(number) / 2, y + 21, rank <= 3 ? SPOTIFY : FAINT);
+		drawCover(g, art, 40, x + 34, y + 5, 6, Palette.FALLBACK, false);
+		int rightW = right == null || right.isBlank() ? 0 : client.font.width(right) + 16;
+		int textW = Math.max(40, w - 96 - rightW);
+		Draw.text(g, client.font, Draw.fit(client.font, title, textW), x + 84, y + 13, TEXT);
+		Draw.text(g, client.font, Draw.fit(client.font, subtitle == null ? "" : subtitle, textW), x + 84, y + 27, MUTED);
+		if (rightW > 0) Draw.text(g, client.font, right, x + w - 12 - client.font.width(right), y + 21, MUTED);
+		if (rowVisible(y)) addHit(x, y, w, h, open);
+		return y + h;
+	}
+
+	private int chipRow(GuiGraphicsExtractor g, Minecraft client, int x, int y, List<String> labels, int selected,
+						int mouseX, int mouseY, IntConsumer pick) {
+		int chipX = x;
+		int rowY = y;
+		for (int i = 0; i < labels.size(); i++) {
+			String label = labels.get(i);
+			int chipW = client.font.width(label) + 22;
+			if (chipX + chipW > x + contentW && chipX > x) {
+				chipX = x;
+				rowY += 30;
+			}
+			boolean active = i == selected;
+			boolean hover = !active && settingsHover(mouseX, mouseY, chipX, rowY, chipW, 24);
+			Draw.roundedRect(g, chipX, rowY, chipW, 24, 12, active ? 0xF2FFFFFF : hover ? 0x2AFFFFFF : 0x1AFFFFFF);
+			Draw.centered(g, client.font, label, chipX + chipW / 2, rowY + 8, active ? 0xFF111114 : TEXT);
+			int index = i;
+			if (!active) addHit(chipX, rowY, chipW, 24, () -> pick.accept(index));
+			chipX += chipW + 6;
+		}
+		return rowY + 30;
+	}
+
+	private int sectionWithLink(GuiGraphicsExtractor g, Minecraft client, String title, int y, int mouseX, int mouseY,
+								Runnable seeAll) {
+		String label = "Show all";
+		int labelW = client.font.width(label);
+		int lx = contentX + contentW - labelW;
+		Draw.scaledText(g, client.font, title, contentX, y + 2, 1.2f, TEXT, false);
+		int lineX = contentX + Math.round(client.font.width(title) * 1.2f) + 12;
+		if (lineX < lx - 12) g.fill(lineX, y + 10, lx - 12, y + 11, 0x12FFFFFF);
+		boolean hover = settingsHover(mouseX, mouseY, lx - 6, y - 2, labelW + 12, 18);
+		Draw.text(g, client.font, label, lx, y + 6, hover ? TEXT : MUTED);
+		if (hover) g.fill(lx, y + 15, lx + labelW, y + 16, TEXT);
+		addHit(lx - 6, y - 2, labelW + 12, 18, () -> {
+			seeAll.run();
+			scroll = 0;
+		});
+		return y + 28;
+	}
+
+	private int reconnectBanner(GuiGraphicsExtractor g, Minecraft client, int x, int w, int y, String message,
+								int mouseX, int mouseY, PlayerService player) {
+		Draw.roundedRect(g, x, y, w, 32, 8, 0x22FFB347);
+		Draw.text(g, client.font, Draw.fit(client.font, message, w - 110), x + 12, y + 12, 0xFFFFD9A8);
+		int buttonW = client.font.width("Reconnect") + 22;
+		int bx = x + w - buttonW - 6;
+		boolean hover = settingsHover(mouseX, mouseY, bx, y + 5, buttonW, 22);
+		Draw.roundedRect(g, bx, y + 5, buttonW, 22, 11, hover ? 0xFFFFC46B : 0xFFFFB347);
+		Draw.centered(g, client.font, "Reconnect", bx + buttonW / 2, y + 12, 0xFF1A1206);
+		addHit(bx, y + 5, buttonW, 22, () -> {
+			WaveConfig config = WavePlayerClient.CONFIG;
+			if (config.clientId == null || config.clientId.isBlank()) {
+				openSettings(false);
+			} else {
+				WavePlayerClient.STATS.invalidate();
+				player.connect(config.clientId);
+			}
+		});
+		return y + 42;
+	}
+
+	private static String duration(long millis) {
+		long minutes = millis / 60_000L;
+		if (minutes < 60) return minutes + " min";
+		return minutes / 60 + " h " + minutes % 60 + " min";
 	}
 
 	// ---- Settings page -------------------------------------------------------------------------------------
@@ -1757,6 +2321,61 @@ public final class SpotifyAppScreen extends Screen {
 				});
 
 		y += 16;
+		sectionAt(g, client, "Karaoke", x, w, y);
+		y += 30;
+		y = settingsToggle(g, client, x, w, y, "Karaoke in game",
+				"Synced lyrics on screen while you play (when the song has them)", config.karaoke, mouseX, mouseY,
+				() -> config.karaoke = !config.karaoke);
+		if (config.karaoke) {
+			List<String> positions = List.of("under_hud", "top", "bottom");
+			y = settingsSegmented(g, client, x, w, y, "Position", "Under the mini player, or centred",
+					List.of("Mini player", "Top", "Bottom"), Math.max(0, positions.indexOf(config.karaokePosition)),
+					mouseX, mouseY, index -> config.karaokePosition = positions.get(index));
+			float[] sizes = {0.85f, 1.0f, 1.3f, 1.6f};
+			y = settingsSegmented(g, client, x, w, y, "Text size", "", List.of("S", "M", "L", "XL"),
+					nearest(sizes, config.karaokeScale), mouseX, mouseY, index -> config.karaokeScale = sizes[index]);
+			y = settingsSegmented(g, client, x, w, y, "Lines", "Current line, plus what comes next",
+					List.of("1", "2", "3"), Mth.clamp(config.karaokeLines, 1, 3) - 1, mouseX, mouseY,
+					index -> config.karaokeLines = index + 1);
+			List<String> colors = List.of("album", "green", "white", "pink", "gold", "cyan");
+			y = settingsSegmented(g, client, x, w, y, "Colour", "Album uses the cover's accent",
+					List.of("Album", "Green", "White", "Pink", "Gold", "Cyan"),
+					Math.max(0, colors.indexOf(config.karaokeColorMode)), mouseX, mouseY,
+					index -> config.karaokeColorMode = colors.get(index));
+			float[] backgrounds = {0f, 0.35f, 0.7f};
+			y = settingsSegmented(g, client, x, w, y, "Background", "None draws text with a shadow",
+					List.of("None", "Soft", "Solid"), nearest(backgrounds, config.karaokeBackground), mouseX, mouseY,
+					index -> config.karaokeBackground = backgrounds[index]);
+			y = settingsToggle(g, client, x, w, y, "Fill as it's sung",
+					"The current line fills with colour from left to right", config.karaokeFill, mouseX, mouseY,
+					() -> config.karaokeFill = !config.karaokeFill);
+			y = settingsToggle(g, client, x, w, y, "Hide in menus", "Only show lyrics while playing the game",
+					config.karaokeHideInMenus, mouseX, mouseY,
+					() -> config.karaokeHideInMenus = !config.karaokeHideInMenus);
+			int[] offsets = {-40, -20, 0, 20, 40};
+			y = settingsSegmented(g, client, x, w, y, "Nudge", "Move the lyrics up or down a little",
+					List.of("-40", "-20", "0", "+20", "+40"), nearestInt(offsets, config.karaokeOffsetY), mouseX,
+					mouseY, index -> config.karaokeOffsetY = offsets[index]);
+		}
+
+		y += 16;
+		sectionAt(g, client, "Game audio", x, w, y);
+		y += 30;
+		y = settingsToggle(g, client, x, w, y, "Mute Minecraft music",
+				"Stop the game's soundtrack while Spotify plays", config.muteGameMusic, mouseX, mouseY,
+				() -> config.muteGameMusic = !config.muteGameMusic);
+		int[] afk = {0, 2, 5, 10, 20};
+		y = settingsSegmented(g, client, x, w, y, "Pause when AFK", "No mouse or movement for this long",
+				List.of("Off", "2 min", "5 min", "10 min", "20 min"), nearestInt(afk, config.afkPauseMinutes), mouseX,
+				mouseY, index -> config.afkPauseMinutes = afk[index]);
+		y = settingsToggle(g, client, x, w, y, "Pause when the game loses focus",
+				"Alt-tab or minimize pauses Spotify", config.pauseWhenUnfocused, mouseX, mouseY,
+				() -> config.pauseWhenUnfocused = !config.pauseWhenUnfocused);
+		y = settingsToggle(g, client, x, w, y, "Resume when you're back",
+				"Only resumes what Wave Player paused", config.resumeOnReturn, mouseX, mouseY,
+				() -> config.resumeOnReturn = !config.resumeOnReturn);
+
+		y += 16;
 		sectionAt(g, client, "Spotify", x, w, y);
 		y += 30;
 		y = settingsInfoRow(g, client, x, w, y, "Account",
@@ -1808,6 +2427,22 @@ public final class SpotifyAppScreen extends Screen {
 
 		maxScroll = Math.max(0, y + scroll - contentBottom + 14);
 		scroll = Mth.clamp(scroll, 0, maxScroll);
+	}
+
+	private static int nearest(float[] values, float value) {
+		int best = 0;
+		for (int i = 1; i < values.length; i++) {
+			if (Math.abs(values[i] - value) < Math.abs(values[best] - value)) best = i;
+		}
+		return best;
+	}
+
+	private static int nearestInt(int[] values, int value) {
+		int best = 0;
+		for (int i = 1; i < values.length; i++) {
+			if (Math.abs(values[i] - value) < Math.abs(values[best] - value)) best = i;
+		}
+		return best;
 	}
 
 	private static String keyName(KeyMapping mapping) {
@@ -1922,7 +2557,21 @@ public final class SpotifyAppScreen extends Screen {
 			WavePlayerClient.PLAYER.setVolume(dragVolume);
 			return true;
 		}
+		if (menuTrack != null) {
+			clickMenu(event.x(), event.y());
+			return true;
+		}
 		searchFocused = false;
+		if (event.button() == GLFW.GLFW_MOUSE_BUTTON_RIGHT) {
+			for (int i = contextHits.size() - 1; i >= 0; i--) {
+				ContextHit hit = contextHits.get(i);
+				if (inside(event.x(), event.y(), hit.x(), hit.y(), hit.w(), hit.h())) {
+					openMenu(hit.track(), (int) event.x(), (int) event.y());
+					return true;
+				}
+			}
+			return true;
+		}
 		clickHits(event.x(), event.y());
 		return true;
 	}
@@ -1970,6 +2619,10 @@ public final class SpotifyAppScreen extends Screen {
 	public boolean mouseScrolled(double mouseX, double mouseY, double horizontalAmount, double verticalAmount) {
 		mouseX /= uiFactor;
 		mouseY /= uiFactor;
+		if (menuTrack != null) {
+			if (menuPlaylists) menuScroll = Math.max(0, menuScroll - (int) Math.signum(verticalAmount));
+			return true;
+		}
 		if (sidebarW > 0 && inside(mouseX, mouseY, sidebarX, sidebarListTop, sidebarW, sidebarListBottom - sidebarListTop)) {
 			sidebarScroll = (int) Mth.clamp(sidebarScroll - verticalAmount * 32, 0, sidebarMaxScroll);
 			return true;
@@ -1996,6 +2649,11 @@ public final class SpotifyAppScreen extends Screen {
 		int key = event.key();
 		PlayerService player = WavePlayerClient.PLAYER;
 		boolean control = (event.modifiers() & GLFW.GLFW_MOD_CONTROL) != 0;
+		if (menuTrack != null && key == InputConstants.KEY_ESCAPE) {
+			if (menuPlaylists) menuPlaylists = false;
+			else closeMenu();
+			return true;
+		}
 		if (page == Page.SEARCH && searchFocused && WavePlayerClient.CONFIG.hasToken()) {
 			switch (key) {
 				case InputConstants.KEY_ESCAPE -> searchFocused = false;
@@ -2101,12 +2759,20 @@ public final class SpotifyAppScreen extends Screen {
 		COLLECTION,
 		ARTIST,
 		SEARCH,
-		SETTINGS
+		SETTINGS,
+		QUEUE,
+		TOPS
 	}
 
 	private record Nav(Page page, int scroll, LibraryItem source) {
 	}
 
 	private record Hit(int x, int y, int w, int h, Runnable action) {
+	}
+
+	private record ContextHit(int x, int y, int w, int h, Track track) {
+	}
+
+	private record MenuItem(String label, Runnable action, boolean keepOpen, int color) {
 	}
 }

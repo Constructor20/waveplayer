@@ -8,7 +8,9 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -48,6 +50,8 @@ public final class BrowseService {
 	private volatile ArtistPage artist = ArtistPage.EMPTY;
 	private volatile boolean artistLoading;
 	private volatile boolean followBusy;
+	private volatile String userId = "";
+	private volatile Set<String> editablePlaylists = Set.of();
 
 	public BrowseService(WaveConfig config) {
 		this.api = new SpotifyApi(config);
@@ -97,6 +101,14 @@ public final class BrowseService {
 			int foundEpisodesTotal = 0;
 			String firstError = "";
 
+			if (userId.isBlank()) {
+				try {
+					JsonObject me = api.get("/me");
+					userId = string(me, "id");
+				} catch (Exception e) {
+					LOGGER.info("Could not read the Spotify user id: {}", e.getMessage());
+				}
+			}
 			try {
 				foundPlaylists = loadAllPlaylists();
 				playlistsOk = true;
@@ -530,17 +542,20 @@ public final class BrowseService {
 
 	private List<LibraryItem> loadAllPlaylists() throws Exception {
 		List<LibraryItem> found = new ArrayList<>();
+		Set<String> editable = new HashSet<>();
 		int offset = 0;
 		int total = 0;
 		for (int page = 0; page < MAX_PAGES; page++) {
 			JsonObject json = api.get("/me/playlists?limit=" + PAGE_SIZE + "&offset=" + offset);
 			found.addAll(parsePlaylists(json));
+			collectEditable(json, userId, editable);
 			int size = pageSize(json, "items");
 			offset += size;
 			total = integer(json, "total");
 			if (size == 0 || offset >= total) break;
 		}
-		LOGGER.info("Playlists from Spotify: {} / {}", found.size(), total);
+		editablePlaylists = Set.copyOf(editable);
+		LOGGER.info("Playlists from Spotify: {} / {} ({} editable)", found.size(), total, editable.size());
 		return List.copyOf(found);
 	}
 
@@ -630,7 +645,8 @@ public final class BrowseService {
 				Track parsed = Track.fromJson(element.getAsJsonObject());
 				if (parsed.uri().isBlank()) continue;
 				tracks.add(new Track(parsed.id(), parsed.uri(), parsed.name(), parsed.artists(), item.name(),
-						item.artUrl(), parsed.durationMs(), parsed.episode(), parsed.explicit(), parsed.artistId()));
+						item.artUrl(), parsed.durationMs(), parsed.episode(), parsed.explicit(), parsed.artistId(),
+						item.id()));
 			}
 		}
 		int next = offset + (items == null ? 0 : items.size());
@@ -672,6 +688,102 @@ public final class BrowseService {
 	}
 
 	private record Page(List<Track> tracks, int nextOffset, int total) {
+	}
+
+	/** Playlists the user can add tracks to: their own, plus collaborative ones. */
+	private static void collectEditable(JsonObject json, String userId, Set<String> editable) {
+		JsonArray items = array(json, "items");
+		if (items == null) return;
+		for (JsonElement element : items) {
+			if (!element.isJsonObject()) continue;
+			JsonObject playlist = element.getAsJsonObject();
+			JsonObject owner = object(playlist, "owner");
+			boolean own = owner != null && !userId.isBlank() && userId.equals(string(owner, "id"));
+			boolean collaborative = playlist.has("collaborative") && playlist.get("collaborative").isJsonPrimitive()
+					&& playlist.get("collaborative").getAsBoolean();
+			if (own || collaborative) editable.add(string(playlist, "id"));
+		}
+	}
+
+	/** Playlists a track can be added to, in library order. */
+	public List<LibraryItem> editablePlaylists() {
+		Set<String> ids = editablePlaylists;
+		List<LibraryItem> found = new ArrayList<>();
+		for (LibraryItem item : playlists) {
+			if (ids.contains(item.id())) found.add(item);
+		}
+		return found;
+	}
+
+	public void addToPlaylist(LibraryItem playlist, String trackUri, java.util.function.Consumer<String> done) {
+		if (playlist == null || trackUri == null || trackUri.isBlank()) return;
+		actions.execute(() -> {
+			try {
+				JsonObject body = new JsonObject();
+				JsonArray uris = new JsonArray();
+				uris.add(trackUri);
+				body.add("uris", uris);
+				api.post("/playlists/" + playlist.id() + "/items", body.toString());
+				done.accept("Added to " + playlist.name());
+				refreshOpenCollection(playlist);
+			} catch (Exception e) {
+				done.accept(scopeMessage(e, "Couldn't add to " + playlist.name() + "."));
+			}
+		});
+	}
+
+	/** Creates a private playlist (named like Spotify does, after the song) and adds the track to it. */
+	public void createPlaylistWith(String name, String trackUri, java.util.function.Consumer<String> done) {
+		actions.execute(() -> {
+			try {
+				JsonObject body = new JsonObject();
+				body.addProperty("name", name == null || name.isBlank() ? "New playlist" : name);
+				body.addProperty("public", false);
+				body.addProperty("description", "Made in Minecraft with Wave Player");
+				JsonObject created = api.postForJson("/me/playlists", body.toString());
+				String id = string(created, "id");
+				if (!id.isBlank() && trackUri != null && !trackUri.isBlank()) {
+					JsonObject add = new JsonObject();
+					JsonArray uris = new JsonArray();
+					uris.add(trackUri);
+					add.add("uris", uris);
+					api.post("/playlists/" + id + "/items", add.toString());
+				}
+				done.accept("Created playlist " + body.get("name").getAsString());
+				load(true);
+			} catch (Exception e) {
+				done.accept(scopeMessage(e, "Couldn't create the playlist."));
+			}
+		});
+	}
+
+	public void saveTrack(String trackUri, java.util.function.Consumer<String> done) {
+		if (trackUri == null || trackUri.isBlank()) return;
+		actions.execute(() -> {
+			try {
+				api.put("/me/library?uris=" + SpotifyApi.enc(trackUri), null);
+				done.accept("Saved to Liked Songs");
+				loaded = false;
+			} catch (Exception e) {
+				done.accept(scopeMessage(e, "Couldn't save the song."));
+			}
+		});
+	}
+
+	private void refreshOpenCollection(LibraryItem playlist) {
+		LibraryCollection current = collection;
+		if (current.source() != null && current.source().kind() == LibraryItem.Kind.PLAYLIST
+				&& current.source().id().equals(playlist.id())) {
+			open(current.source());
+		}
+	}
+
+	/** 403s on write / stats endpoints usually mean the token predates the scope: say how to fix it. */
+	static String scopeMessage(Exception e, String fallback) {
+		if (e instanceof SpotifyApi.ApiException api && (api.status() == 403 || api.status() == 401)) {
+			return "Reconnect Spotify in Settings to allow this.";
+		}
+		return friendly(e, fallback);
 	}
 
 	private static List<LibraryItem> parsePlaylists(JsonObject json) {

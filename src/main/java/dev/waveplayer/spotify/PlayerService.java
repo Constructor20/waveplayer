@@ -265,7 +265,7 @@ public final class PlayerService {
 				message = result.message();
 				return;
 			}
-			config.setTokens(result.accessToken(), result.refreshToken(), result.expiresAt());
+			config.setTokens(result.accessToken(), result.refreshToken(), result.expiresAt(), result.scope());
 			Minecraft.getInstance().execute(() -> {
 				state = State.CONNECTED;
 				message = "Connected.";
@@ -738,7 +738,24 @@ public final class PlayerService {
 		return element != null && element.isJsonPrimitive() ? element.getAsString() : "";
 	}
 
+	/** Explicit play / pause (used by auto-pause); no-op when already in that state. */
+	public void setPlaying(boolean target) {
+		Playback now = playback;
+		if (!now.hasTrack() || now.playing() == target) return;
+		playback = new Playback(now.track(), target, now.progressNow(), Util.getMillis(), now.volume(),
+				now.shuffle(), now.repeat(), now.saved(), now.deviceName(), "");
+		action(() -> {
+			try {
+				api.put(target ? "/me/player/play" : "/me/player/pause", null);
+			} catch (Exception e) {
+				message = friendly(e);
+			}
+			refreshSoon(350);
+		});
+	}
+
 	public void togglePlayPause() {
+		dev.waveplayer.game.GameAudio.userTookControl();
 		Playback now = playback;
 		if (!now.hasTrack()) {
 			refreshSoon(100);
@@ -768,6 +785,31 @@ public final class PlayerService {
 				message = friendly(e);
 			}
 			refreshSoon(450);
+		});
+	}
+
+	/**
+	 * Jumps to the {@code index}-th song of the queue. The Web API has no "play queue item" call, so this skips
+	 * forward one track at a time (each skip is a normal next, history stays correct).
+	 */
+	public void skipTo(int index) {
+		if (index < 0) return;
+		int skips = index + 1;
+		queueDirty = true;
+		action(() -> {
+			try {
+				for (int i = 0; i < skips; i++) {
+					api.post("/me/player/next", null);
+					if (i + 1 < skips) Thread.sleep(220L);
+				}
+				message = "";
+			} catch (InterruptedException e) {
+				Thread.currentThread().interrupt();
+			} catch (Exception e) {
+				message = friendly(e);
+			}
+			lastQueuePoll = 0L;
+			refreshSoon(500);
 		});
 	}
 

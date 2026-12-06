@@ -38,7 +38,10 @@ public final class SpotifyAuth {
 			"playlist-read-collaborative",
 			"user-follow-read",
 			"user-read-recently-played",
-			"user-read-private"
+			"user-read-private",
+			"user-top-read",
+			"playlist-modify-private",
+			"playlist-modify-public"
 	);
 
 	private final HttpClient http = HttpClient.newBuilder()
@@ -57,7 +60,7 @@ public final class SpotifyAuth {
 	public synchronized void start(String clientId, Consumer<Result> callback) {
 		stop();
 		if (clientId == null || clientId.isBlank()) {
-			callback.accept(new Result(false, "Add your Spotify Client ID first.", null, null, 0));
+			callback.accept(new Result(false, "Add your Spotify Client ID first.", null, null, 0, ""));
 			return;
 		}
 
@@ -103,7 +106,7 @@ public final class SpotifyAuth {
 				if (status != 200) {
 					stop();
 					callback.accept(new Result(false, error != null ? "Spotify returned: " + error
-							: "Spotify authorization failed.", null, null, 0));
+							: "Spotify authorization failed.", null, null, 0, ""));
 					return;
 				}
 
@@ -114,7 +117,7 @@ public final class SpotifyAuth {
 						callback.accept(result);
 					} catch (Exception e) {
 						stop();
-						callback.accept(new Result(false, "Could not trade the Spotify code: " + shortMessage(e), null, null, 0));
+						callback.accept(new Result(false, "Could not trade the Spotify code: " + shortMessage(e), null, null, 0, ""));
 					}
 				}, Executors.newSingleThreadExecutor(r -> {
 					Thread t = new Thread(r, "WavePlayer Spotify auth");
@@ -136,7 +139,7 @@ public final class SpotifyAuth {
 			});
 		} catch (IOException e) {
 			stop();
-			callback.accept(new Result(false, "Port 25566 is busy. Close the other app and try again.", null, null, 0));
+			callback.accept(new Result(false, "Port 25566 is busy. Close the other app and try again.", null, null, 0, ""));
 		}
 	}
 
@@ -157,12 +160,12 @@ public final class SpotifyAuth {
 		if (response.statusCode() != 200) {
 			String message = json.has("error_description") ? json.get("error_description").getAsString()
 					: "Spotify rejected the connection.";
-			return new Result(false, message, null, null, 0);
+			return new Result(false, message, null, null, 0, "");
 		}
 		String access = json.get("access_token").getAsString();
 		String refresh = json.has("refresh_token") ? json.get("refresh_token").getAsString() : null;
 		long expires = System.currentTimeMillis() + json.get("expires_in").getAsLong() * 1000L;
-		return new Result(true, "Connected.", access, refresh, expires);
+		return new Result(true, "Connected.", access, refresh, expires, scope(json));
 	}
 
 	public static Completion refresh(HttpClient http, String clientId, String refreshToken) throws Exception {
@@ -178,12 +181,12 @@ public final class SpotifyAuth {
 		HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString());
 		JsonObject json = JsonParser.parseString(response.body()).getAsJsonObject();
 		if (response.statusCode() != 200) {
-			return new Completion(false, null, null, 0, "Spotify session expired. Reconnect.");
+			return new Completion(false, null, null, 0, "Spotify session expired. Reconnect.", "");
 		}
 		String access = json.get("access_token").getAsString();
 		String nextRefresh = json.has("refresh_token") ? json.get("refresh_token").getAsString() : refreshToken;
 		long expires = System.currentTimeMillis() + json.get("expires_in").getAsLong() * 1000L;
-		return new Completion(true, access, nextRefresh, expires, "");
+		return new Completion(true, access, nextRefresh, expires, "", scope(json));
 	}
 
 	public synchronized void stop() {
@@ -261,9 +264,26 @@ public final class SpotifyAuth {
 				""".formatted(title, title, text);
 	}
 
-	public record Result(boolean ok, String message, String accessToken, String refreshToken, long expiresAt) {
+	/** Scopes the user actually granted ("" when Spotify did not say). */
+	private static String scope(JsonObject json) {
+		return json.has("scope") && json.get("scope").isJsonPrimitive() ? json.get("scope").getAsString() : "";
 	}
 
-	public record Completion(boolean ok, String accessToken, String refreshToken, long expiresAt, String message) {
+	/** True when a token granted with {@code granted} already carries every scope the mod now asks for. */
+	public static boolean hasAllScopes(String granted) {
+		if (granted == null || granted.isBlank()) return false;
+		java.util.Set<String> have = java.util.Set.of(granted.trim().split("\s+"));
+		for (String wanted : SCOPES.split(" ")) {
+			if (!have.contains(wanted)) return false;
+		}
+		return true;
+	}
+
+	public record Result(boolean ok, String message, String accessToken, String refreshToken, long expiresAt,
+						 String scope) {
+	}
+
+	public record Completion(boolean ok, String accessToken, String refreshToken, long expiresAt, String message,
+							 String scope) {
 	}
 }

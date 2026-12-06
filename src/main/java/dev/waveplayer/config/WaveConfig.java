@@ -28,6 +28,7 @@ public final class WaveConfig {
 	public transient String refreshToken = "";
 	public transient long expiresAt = 0L;
 	public transient String accountName = "";
+	public transient String grantedScopes = "";
 	public boolean showHud = true;
 	public boolean hudDetailed = true;
 	public boolean showLyrics = true;
@@ -35,6 +36,20 @@ public final class WaveConfig {
 	public boolean reducedMotion = false;
 	/** Wave Player screens' own scale (real pixels per unit); 0 follows Minecraft's GUI scale. */
 	public int uiScale = 0;
+	public boolean muteGameMusic = true;
+	public int afkPauseMinutes = 0;
+	public boolean pauseWhenUnfocused = false;
+	public boolean resumeOnReturn = true;
+	public boolean karaoke = false;
+	public String karaokePosition = "under_hud";
+	public float karaokeScale = 1.0f;
+	public int karaokeLines = 2;
+	public String karaokeColorMode = "album";
+	public int karaokeColor = 0xFF1ED760;
+	public float karaokeBackground = 0.55f;
+	public boolean karaokeFill = true;
+	public boolean karaokeHideInMenus = true;
+	public int karaokeOffsetY = 0;
 	public String hudCorner = "top_right";
 	public int hudOffsetX = 14;
 	public int hudOffsetY = 14;
@@ -115,6 +130,7 @@ public final class WaveConfig {
 			refreshToken = nullToEmpty(data.refreshToken);
 			expiresAt = data.expiresAt;
 			accountName = nullToEmpty(data.accountName);
+			grantedScopes = nullToEmpty(data.grantedScopes);
 			return true;
 		} catch (Exception ignored) {
 			return false;
@@ -150,6 +166,7 @@ public final class WaveConfig {
 			data.refreshToken = refreshToken;
 			data.expiresAt = expiresAt;
 			data.accountName = accountName;
+			data.grantedScopes = grantedScopes;
 			Files.createDirectories(AUTH_PATH.getParent());
 			Files.writeString(AUTH_PATH, GSON.toJson(data), StandardCharsets.UTF_8);
 			restrictToOwner(AUTH_PATH);
@@ -179,6 +196,7 @@ public final class WaveConfig {
 		String refreshToken = "";
 		long expiresAt = 0L;
 		String accountName = "";
+		String grantedScopes = "";
 	}
 
 	public boolean hasToken() {
@@ -186,6 +204,12 @@ public final class WaveConfig {
 	}
 
 	public synchronized void setTokens(String accessToken, String refreshToken, long expiresAt) {
+		setTokens(accessToken, refreshToken, expiresAt, "");
+	}
+
+	/** {@code scope} is what Spotify reports as granted; a blank value keeps the previous one. */
+	public synchronized void setTokens(String accessToken, String refreshToken, long expiresAt, String scope) {
+		if (scope != null && !scope.isBlank()) this.grantedScopes = scope;
 		this.accessToken = accessToken == null ? "" : accessToken;
 		if (refreshToken != null && !refreshToken.isBlank()) {
 			this.refreshToken = refreshToken;
@@ -199,6 +223,7 @@ public final class WaveConfig {
 		refreshToken = "";
 		expiresAt = 0L;
 		accountName = "";
+		grantedScopes = "";
 		save();
 	}
 

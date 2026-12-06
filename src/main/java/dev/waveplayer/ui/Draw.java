@@ -226,6 +226,24 @@ public final class Draw {
 		icon(g, QUEUE, x, y, size, color);
 	}
 
+	/** Three rising bars, used for "Your tops". */
+	public static void chart(GuiGraphicsExtractor g, int x, int y, int size, int color) {
+		int bar = Math.max(2, size / 4);
+		int gap = Math.max(1, (size - bar * 3) / 2);
+		int[] heights = {size * 5 / 12, size * 3 / 4, size};
+		for (int i = 0; i < 3; i++) {
+			int bx = x + i * (bar + gap);
+			roundedRect(g, bx, y + size - heights[i], bar, heights[i], 1, color);
+		}
+	}
+
+	/** Horizontal "more" dots. */
+	public static void dots(GuiGraphicsExtractor g, int cx, int cy, int color) {
+		for (int i = -1; i <= 1; i++) {
+			circle(g, cx + i * 5, cy, 2, color);
+		}
+	}
+
 	public static void gear(GuiGraphicsExtractor g, int x, int y, int size, int color) {
 		icon(g, GEAR, x, y, size, color);
 	}

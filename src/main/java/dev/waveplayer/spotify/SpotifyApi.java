@@ -45,6 +45,14 @@ public final class SpotifyApi {
 		request("POST", path, json);
 	}
 
+	/** POST that returns the JSON body (e.g. a created playlist). */
+	public JsonObject postForJson(String path, String json) throws Exception {
+		String body = request("POST", path, json);
+		if (body == null || body.isBlank()) return null;
+		JsonElement element = JsonParser.parseString(body);
+		return element.isJsonObject() ? element.getAsJsonObject() : null;
+	}
+
 	public void delete(String path) throws Exception {
 		request("DELETE", path, null);
 	}
@@ -126,7 +134,7 @@ public final class SpotifyApi {
 				config.clearTokens();
 				throw new ApiException(401, completion.message(), 0);
 			}
-			config.setTokens(completion.accessToken(), completion.refreshToken(), completion.expiresAt());
+			config.setTokens(completion.accessToken(), completion.refreshToken(), completion.expiresAt(), completion.scope());
 		}
 	}
 
