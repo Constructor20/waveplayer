@@ -33,6 +33,8 @@ public final class WaveConfig {
 	public boolean showLyrics = true;
 	public boolean animateBackground = true;
 	public boolean reducedMotion = false;
+	/** Wave Player screens' own scale (real pixels per unit); 0 follows Minecraft's GUI scale. */
+	public int uiScale = 0;
 	public String hudCorner = "top_right";
 	public int hudOffsetX = 14;
 	public int hudOffsetY = 14;

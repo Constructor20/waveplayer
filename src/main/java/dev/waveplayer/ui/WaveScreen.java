@@ -27,6 +27,9 @@ import java.util.List;
 
 public final class WaveScreen extends Screen {
 	private final List<Hit> hits = new ArrayList<>();
+	private float uiFactor = 1f;
+	private int uiWidth;
+	private int uiHeight;
 	private final Screen parent;
 	private final long openedAt = Util.getMillis();
 	private int tab;
@@ -80,13 +83,21 @@ public final class WaveScreen extends Screen {
 
 	@Override
 	public void extractRenderState(GuiGraphicsExtractor g, int mouseX, int mouseY, float delta) {
+		uiFactor = UiScale.factor();
+		g.pose().pushMatrix();
+		g.pose().scale(uiFactor, uiFactor);
+		uiWidth = Math.round(g.guiWidth() / uiFactor);
+		uiHeight = Math.round(g.guiHeight() / uiFactor);
+		extractScaled(g, (int) (mouseX / uiFactor), (int) (mouseY / uiFactor), delta, uiWidth, uiHeight);
+		g.pose().popMatrix();
+	}
+
+	private void extractScaled(GuiGraphicsExtractor g, int mouseX, int mouseY, float delta, int width, int height) {
 		Minecraft client = Minecraft.getInstance();
 		PlayerService player = WavePlayerClient.PLAYER;
 		Playback playback = player.playback();
 		ArtCache.Art art = WavePlayerClient.ART.get(playback.track().artUrl());
 		Palette palette = art == null ? Palette.FALLBACK : art.palette();
-		int width = g.guiWidth();
-		int height = g.guiHeight();
 
 		Draw.albumBackground(g, palette, width, height,
 				WavePlayerClient.CONFIG.animateBackground, WavePlayerClient.CONFIG.reducedMotion);
@@ -160,8 +171,10 @@ public final class WaveScreen extends Screen {
 
 		addHit(closeX - 12, y - 7, 24, 24, this::onClose);
 		addHit(gearX - 12, y - 7, 24, 24, () -> {
-			if (settingsOpen) WavePlayerClient.CONFIG.save();
-			settingsOpen = !settingsOpen;
+			// Settings live in the app now: one place, with sections and the interface size.
+			SpotifyAppScreen app = parent instanceof SpotifyAppScreen screen ? screen : new SpotifyAppScreen();
+			app.showSettings();
+			Minecraft.getInstance().gui.setScreen(app);
 		});
 		addHit(searchX - 12, y - 7, 24, 24, this::openSearch);
 	}
@@ -235,7 +248,8 @@ public final class WaveScreen extends Screen {
 		Draw.repeat(g, repeatX - iconSize / 2, controlY - iconSize / 2, iconSize,
 				playback.repeat() != Playback.RepeatMode.OFF ? palette.accent() : 0x99FFFFFF);
 		if (playback.repeat() == Playback.RepeatMode.TRACK) {
-			Draw.centered(g, client.font, "1", repeatX, controlY - 4, palette.accent());
+			Draw.repeatOneBadge(g, client.font, repeatX - iconSize / 2, controlY - iconSize / 2, iconSize,
+					palette.accent(), 0xFF111115);
 		}
 
 		addHit(shuffleX - 12, controlY - 12, 24, 24, player::toggleShuffle);
@@ -667,12 +681,13 @@ public final class WaveScreen extends Screen {
 
 	@Override
 	public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
+		event = UiScale.event(event, uiFactor);
 		if (settingsOpen) {
 			clickHits(event.x(), event.y());
 			return true;
 		}
 		if (!WavePlayerClient.CONFIG.hasToken()) {
-			if (!inside(event.x(), event.y(), 0, 0, width, height)) return false;
+			if (!inside(event.x(), event.y(), 0, 0, uiWidth, uiHeight)) return false;
 			clickHits(event.x(), event.y());
 			return true;
 		}
@@ -699,6 +714,7 @@ public final class WaveScreen extends Screen {
 
 	@Override
 	public boolean mouseDragged(MouseButtonEvent event, double dragX, double dragY) {
+		event = UiScale.event(event, uiFactor);
 		if (draggingVolume) {
 			dragVolume = volumeFrom(event.x());
 			return true;
@@ -708,6 +724,7 @@ public final class WaveScreen extends Screen {
 
 	@Override
 	public boolean mouseReleased(MouseButtonEvent event) {
+		event = UiScale.event(event, uiFactor);
 		if (draggingVolume) {
 			draggingVolume = false;
 			if (dragVolume >= 0) WavePlayerClient.PLAYER.setVolume(dragVolume);

@@ -176,6 +176,16 @@ public final class Draw {
 		icon(g, REPEAT, x, y, size, color);
 	}
 
+	/** Spotify's "repeat one" marker: a small filled badge with a 1 on the icon's top-right corner. */
+	public static void repeatOneBadge(GuiGraphicsExtractor g, Font font, int iconX, int iconY, int size, int color,
+									  int background) {
+		int cx = iconX + size;
+		int cy = iconY + 1;
+		circle(g, cx, cy, 6, background);
+		circle(g, cx, cy, 5, color);
+		g.text(font, "1", cx - font.width("1") / 2 + 1, cy - 3, 0xFF101014, false);
+	}
+
 	public static void heart(GuiGraphicsExtractor g, int x, int y, int size, int color) {
 		icon(g, HEART, x, y, size, color);
 	}

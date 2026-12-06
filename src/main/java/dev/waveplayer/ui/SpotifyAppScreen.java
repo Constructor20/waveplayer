@@ -2,6 +2,7 @@ package dev.waveplayer.ui;
 
 import com.mojang.blaze3d.platform.InputConstants;
 import dev.waveplayer.WavePlayerClient;
+import dev.waveplayer.config.WaveConfig;
 import dev.waveplayer.input.WaveKeys;
 import dev.waveplayer.media.ArtCache;
 import dev.waveplayer.media.Palette;
@@ -13,9 +14,11 @@ import dev.waveplayer.spotify.PlayerService;
 import dev.waveplayer.spotify.SearchItem;
 import dev.waveplayer.spotify.SearchResults;
 import dev.waveplayer.spotify.Track;
+import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.gui.screens.options.controls.KeyBindsScreen;
 import net.minecraft.client.input.CharacterEvent;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
@@ -30,6 +33,7 @@ import java.util.ArrayList;
 import java.util.Deque;
 import java.util.List;
 import java.util.Locale;
+import java.util.function.IntConsumer;
 
 public final class SpotifyAppScreen extends Screen {
 	private static final int SPOTIFY = 0xFF1ED760;
@@ -38,6 +42,9 @@ public final class SpotifyAppScreen extends Screen {
 	private static final int MUTED = 0x8CFFFFFF;
 	private static final int FAINT = 0x4DFFFFFF;
 	private final List<Hit> hits = new ArrayList<>();
+	private float uiFactor = 1f;
+	private int uiWidth;
+	private int uiHeight;
 	private final List<LibraryItem> itemScratch = new ArrayList<>();
 	private Page page = Page.HOME;
 	private int filter;
@@ -98,13 +105,21 @@ public final class SpotifyAppScreen extends Screen {
 
 	@Override
 	public void extractRenderState(GuiGraphicsExtractor g, int mouseX, int mouseY, float delta) {
+		uiFactor = UiScale.factor();
+		g.pose().pushMatrix();
+		g.pose().scale(uiFactor, uiFactor);
+		uiWidth = Math.round(g.guiWidth() / uiFactor);
+		uiHeight = Math.round(g.guiHeight() / uiFactor);
+		extractScaled(g, (int) (mouseX / uiFactor), (int) (mouseY / uiFactor), delta, uiWidth, uiHeight);
+		g.pose().popMatrix();
+	}
+
+	private void extractScaled(GuiGraphicsExtractor g, int mouseX, int mouseY, float delta, int width, int height) {
 		Minecraft client = Minecraft.getInstance();
 		PlayerService player = WavePlayerClient.PLAYER;
 		Playback playback = player.playback();
 		ArtCache.Art art = WavePlayerClient.ART.get(playback.track().artUrl());
 		Palette palette = art == null ? Palette.FALLBACK : art.palette();
-		int width = g.guiWidth();
-		int height = g.guiHeight();
 		hits.clear();
 
 		g.fillGradient(0, 0, width, height, 0xFF141419, 0xFF070709);
@@ -485,6 +500,8 @@ public final class SpotifyAppScreen extends Screen {
 			drawArtist(g, client, player, playback, palette, mouseX, mouseY);
 		} else if (page == Page.SEARCH) {
 			drawSearch(g, client, player, playback, mouseX, mouseY);
+		} else if (page == Page.SETTINGS) {
+			drawSettingsPage(g, client, player, playback, mouseX, mouseY);
 		} else {
 			drawCollection(g, client, player, playback, palette, mouseX, mouseY);
 		}
@@ -552,6 +569,7 @@ public final class SpotifyAppScreen extends Screen {
 				case COLLECTION -> collectionTitle();
 				case ARTIST -> WavePlayerClient.BROWSE.artist().name();
 				case SEARCH -> "Search";
+				case SETTINGS -> "Settings";
 			};
 			float scale = 1.35f;
 			int titleY = closeY - Math.round(client.font.lineHeight * scale / 2f) + 1;
@@ -1386,6 +1404,12 @@ public final class SpotifyAppScreen extends Screen {
 		Draw.next(g, center + offset - 7, controlY - 7, 14, TEXT);
 		Draw.repeat(g, center + outer - 7, controlY - 7, 14,
 				playback.repeat() != Playback.RepeatMode.OFF ? SPOTIFY : MUTED);
+		if (playback.repeat() == Playback.RepeatMode.TRACK) {
+			Draw.repeatOneBadge(g, client.font, center + outer - 7, controlY - 7, 14, SPOTIFY, 0xFF0B0B0E);
+		}
+		// Spotify marks an active shuffle / repeat with a small dot under the icon.
+		if (playback.shuffle()) Draw.circle(g, center - outer, controlY + 11, 2, SPOTIFY);
+		if (playback.repeat() != Playback.RepeatMode.OFF) Draw.circle(g, center + outer, controlY + 11, 2, SPOTIFY);
 		addHit(center - outer - 10, controlY - 10, 20, 20, player::toggleShuffle);
 		addHit(center - offset - 12, controlY - 12, 24, 24, player::previous);
 		addHit(center - 17, controlY - 17, 34, 34, player::togglePlayPause);
@@ -1659,12 +1683,234 @@ public final class SpotifyAppScreen extends Screen {
 		Minecraft.getInstance().gui.setScreen(new WaveScreen(this, 1, false));
 	}
 
+	/** {@code true}: the in-app settings page. {@code false}: the Client ID / connection setup screen. */
 	private void openSettings(boolean openSettings) {
-		Minecraft.getInstance().gui.setScreen(new WaveScreen(this, 0, openSettings));
+		if (openSettings) {
+			showSettings();
+			return;
+		}
+		Minecraft.getInstance().gui.setScreen(new WaveScreen(this, 0, false));
+	}
+
+	public void showSettings() {
+		if (page != Page.SETTINGS) {
+			pushHistory();
+			page = Page.SETTINGS;
+			scroll = 0;
+		}
+		searchFocused = false;
+	}
+
+	// ---- Settings page -------------------------------------------------------------------------------------
+
+	private void drawSettingsPage(GuiGraphicsExtractor g, Minecraft client, PlayerService player, Playback playback,
+								  int mouseX, int mouseY) {
+		WaveConfig config = WavePlayerClient.CONFIG;
+		int w = Math.min(contentW, 760);
+		int x = contentX + (contentW - w) / 2;
+		int y = contentTop + 10 - scroll;
+
+		sectionAt(g, client, "Interface", x, w, y);
+		y += 30;
+		int maxFit = UiScale.maxFit();
+		int guiScale = client.getWindow().getGuiScale();
+		List<String> labels = new ArrayList<>();
+		List<Integer> values = new ArrayList<>();
+		for (int choice : UiScale.CHOICES) {
+			if (choice > Math.max(maxFit, config.uiScale)) continue;
+			labels.add(UiScale.label(choice));
+			values.add(choice);
+		}
+		String sizeNote = config.uiScale <= 0
+				? "Follows Minecraft's GUI scale (" + guiScale + "x)"
+				: "Independent from Minecraft's GUI scale (" + guiScale + "x) · now " + UiScale.effective() + "x";
+		y = settingsSegmented(g, client, x, w, y, "Interface size", sizeNote, labels,
+				Math.max(0, values.indexOf(config.uiScale)), mouseX, mouseY, index -> {
+					config.uiScale = values.get(index);
+					scroll = 0;
+				});
+		y = settingsToggle(g, client, x, w, y, "Living background",
+				"Album colours drift behind the now-playing screen", config.animateBackground, mouseX, mouseY,
+				() -> config.animateBackground = !config.animateBackground);
+		y = settingsToggle(g, client, x, w, y, "Reduce motion",
+				"Stop the waving progress bars and lyric easing", config.reducedMotion, mouseX, mouseY,
+				() -> config.reducedMotion = !config.reducedMotion);
+		y = settingsToggle(g, client, x, w, y, "Lyrics first",
+				"Open the now-playing screen on the lyrics tab", config.showLyrics, mouseX, mouseY,
+				() -> config.showLyrics = !config.showLyrics);
+
+		y += 16;
+		sectionAt(g, client, "Mini player", x, w, y);
+		y += 30;
+		y = settingsToggle(g, client, x, w, y, "Show mini player",
+				"Now-playing card while you play · " + keyName(WaveKeys.HUD) + " toggles it", config.showHud,
+				mouseX, mouseY, () -> config.showHud = !config.showHud);
+		y = settingsSegmented(g, client, x, w, y, "Style", "Detailed shows artwork, progress and up next",
+				List.of("Compact", "Detailed"), config.hudDetailed ? 1 : 0, mouseX, mouseY,
+				index -> config.hudDetailed = index == 1);
+		y = settingsToggle(g, client, x, w, y, "Hide when paused", "Only show the card while music plays",
+				config.hudHideWhenPaused, mouseX, mouseY, () -> config.hudHideWhenPaused = !config.hudHideWhenPaused);
+		y = settingsButtonRow(g, client, x, w, y, "Layout and look",
+				"Position, size, colours, progress style and more", "Customize", false, mouseX, mouseY, () -> {
+					config.save();
+					Minecraft.getInstance().gui.setScreen(new HudCustomizerScreen(this));
+				});
+
+		y += 16;
+		sectionAt(g, client, "Spotify", x, w, y);
+		y += 30;
+		y = settingsInfoRow(g, client, x, w, y, "Account",
+				config.accountName.isBlank() ? "Connected" : config.accountName);
+		String device = playback.deviceName();
+		y = settingsButtonRow(g, client, x, w, y, "Playback device",
+				device == null || device.isBlank() ? "No active device" : device, "Change", false, mouseX, mouseY,
+				this::openDevices);
+		y = settingsButtonRow(g, client, x, w, y, "Reconnect", "Sign in again if Spotify stops responding",
+				"Reconnect", false, mouseX, mouseY, () -> {
+					if (config.clientId == null || config.clientId.isBlank()) openSettings(false);
+					else player.connect(config.clientId);
+				});
+		y = settingsButtonRow(g, client, x, w, y, "Disconnect", "Forget the Spotify tokens on this computer",
+				"Disconnect", true, mouseX, mouseY, player::disconnect);
+
+		y += 16;
+		sectionAt(g, client, "Keyboard shortcuts", x, w, y);
+		y += 30;
+		KeyMapping[] keys = {WaveKeys.OPEN, WaveKeys.PLAY_PAUSE, WaveKeys.NEXT, WaveKeys.PREVIOUS, WaveKeys.LIKE,
+				WaveKeys.SHUFFLE, WaveKeys.REPEAT, WaveKeys.HUD, WaveKeys.VOLUME_UP, WaveKeys.VOLUME_DOWN};
+		String[] names = {"Open Wave Player", "Play / pause", "Next", "Previous", "Like", "Shuffle", "Repeat",
+				"Mini player", "Volume up", "Volume down"};
+		int columns = w >= 520 ? 2 : 1;
+		int colW = (w - (columns - 1) * 12) / columns;
+		for (int i = 0; i < keys.length; i++) {
+			int col = i % columns;
+			int rowY = y + (i / columns) * 26;
+			int cellX = x + col * (colW + 12);
+			Draw.text(g, client.font, Draw.fit(client.font, names[i], colW - 90), cellX + 14, rowY + 8, MUTED);
+			String key = keyName(keys[i]);
+			int chipW = client.font.width(key) + 14;
+			Draw.roundedRect(g, cellX + colW - 10 - chipW, rowY + 3, chipW, 18, 5, 0x1AFFFFFF);
+			Draw.centered(g, client.font, key, cellX + colW - 10 - chipW / 2, rowY + 8, TEXT);
+		}
+		y += ((keys.length + columns - 1) / columns) * 26 + 6;
+		Draw.text(g, client.font, Draw.fit(client.font, "In game, Alt + Space / N / B / L / O / R / M / H also work.",
+				w - 150), x + 14, y + 8, FAINT);
+		int editW = client.font.width("Edit keys") + 26;
+		int editX = x + w - 10 - editW;
+		boolean editHover = inside(mouseX, mouseY, editX, y + 1, editW, 22);
+		Draw.roundedRect(g, editX, y + 1, editW, 22, 11, editHover ? 0x38FFFFFF : 0x20FFFFFF);
+		Draw.centered(g, client.font, "Edit keys", editX + editW / 2, y + 8, TEXT);
+		addHit(editX, y + 1, editW, 22, () -> {
+			config.save();
+			Minecraft.getInstance().gui.setScreen(new KeyBindsScreen(this, Minecraft.getInstance().options));
+		});
+		y += 34;
+
+		maxScroll = Math.max(0, y + scroll - contentBottom + 14);
+		scroll = Mth.clamp(scroll, 0, maxScroll);
+	}
+
+	private static String keyName(KeyMapping mapping) {
+		if (mapping.isUnbound()) return mapping == WaveKeys.LIKE ? "Alt + L" : "Not set";
+		return mapping.getTranslatedKeyMessage().getString();
+	}
+
+	private boolean settingsHover(int mouseX, int mouseY, int x, int y, int w, int h) {
+		return mouseY >= contentTop && mouseY < contentBottom && inside(mouseX, mouseY, x, y, w, h);
+	}
+
+	private void settingsLabel(GuiGraphicsExtractor g, Minecraft client, int x, int y, int h, String label,
+							   String subtitle, int maxW) {
+		if (subtitle == null || subtitle.isBlank()) {
+			Draw.text(g, client.font, Draw.fit(client.font, label, maxW), x + 14, y + (h - 8) / 2, TEXT);
+			return;
+		}
+		Draw.text(g, client.font, Draw.fit(client.font, label, maxW), x + 14, y + h / 2 - 10, TEXT);
+		Draw.text(g, client.font, Draw.fit(client.font, subtitle, maxW), x + 14, y + h / 2 + 2, FAINT);
+	}
+
+	private int settingsToggle(GuiGraphicsExtractor g, Minecraft client, int x, int w, int y, String label,
+							   String subtitle, boolean value, int mouseX, int mouseY, Runnable flip) {
+		int h = 40;
+		boolean hover = settingsHover(mouseX, mouseY, x, y, w, h);
+		if (hover) Draw.roundedRect(g, x, y, w, h, 8, 0x0DFFFFFF);
+		int pillW = 32;
+		int pillH = 18;
+		int pillX = x + w - 14 - pillW;
+		int pillY = y + (h - pillH) / 2;
+		settingsLabel(g, client, x, y, h, label, subtitle, pillX - x - 30);
+		Draw.roundedRect(g, pillX, pillY, pillW, pillH, 9, value ? SPOTIFY : 0x2AFFFFFF);
+		Draw.circle(g, pillX + (value ? pillW - 9 : 9), pillY + pillH / 2, 7, value ? 0xFF101014 : 0xFFB4B4BC);
+		addHit(x, y, w, h, () -> {
+			flip.run();
+			WavePlayerClient.CONFIG.save();
+		});
+		return y + h + 2;
+	}
+
+	private int settingsSegmented(GuiGraphicsExtractor g, Minecraft client, int x, int w, int y, String label,
+								  String subtitle, List<String> options, int selected, int mouseX, int mouseY,
+								  IntConsumer pick) {
+		int h = 40;
+		int segH = 20;
+		int[] widths = new int[options.size()];
+		int total = 4;
+		for (int i = 0; i < options.size(); i++) {
+			widths[i] = Math.max(30, client.font.width(options.get(i)) + 16);
+			total += widths[i];
+		}
+		int controlX = x + w - 14 - total;
+		int controlY = y + (h - segH - 4) / 2;
+		settingsLabel(g, client, x, y, h, label, subtitle, controlX - x - 30);
+		Draw.roundedRect(g, controlX, controlY, total, segH + 4, 12, 0x14FFFFFF);
+		int segX = controlX + 2;
+		for (int i = 0; i < options.size(); i++) {
+			boolean active = i == selected;
+			boolean hover = !active && settingsHover(mouseX, mouseY, segX, controlY + 2, widths[i], segH);
+			if (active) Draw.roundedRect(g, segX, controlY + 2, widths[i], segH, 10, SPOTIFY);
+			else if (hover) Draw.roundedRect(g, segX, controlY + 2, widths[i], segH, 10, 0x1FFFFFFF);
+			Draw.centered(g, client.font, options.get(i), segX + widths[i] / 2, controlY + 8,
+					active ? PLAY_DARK : hover ? TEXT : MUTED);
+			int index = i;
+			if (!active) {
+				addHit(segX, controlY + 2, widths[i], segH, () -> {
+					pick.accept(index);
+					WavePlayerClient.CONFIG.save();
+				});
+			}
+			segX += widths[i];
+		}
+		return y + h + 2;
+	}
+
+	private int settingsButtonRow(GuiGraphicsExtractor g, Minecraft client, int x, int w, int y, String label,
+								  String subtitle, String button, boolean danger, int mouseX, int mouseY,
+								  Runnable action) {
+		int h = 40;
+		int buttonW = client.font.width(button) + 26;
+		int buttonX = x + w - 14 - buttonW;
+		int buttonY = y + (h - 22) / 2;
+		settingsLabel(g, client, x, y, h, label, subtitle, buttonX - x - 30);
+		boolean hover = settingsHover(mouseX, mouseY, buttonX, buttonY, buttonW, 22);
+		int background = danger ? (hover ? 0x40FF6B7D : 0x22FF6B7D) : (hover ? 0x38FFFFFF : 0x20FFFFFF);
+		Draw.roundedRect(g, buttonX, buttonY, buttonW, 22, 11, background);
+		Draw.centered(g, client.font, button, buttonX + buttonW / 2, buttonY + 7, danger ? 0xFFFF9AA7 : TEXT);
+		addHit(buttonX, buttonY, buttonW, 22, action);
+		return y + h + 2;
+	}
+
+	private int settingsInfoRow(GuiGraphicsExtractor g, Minecraft client, int x, int w, int y, String label,
+								String value) {
+		int h = 34;
+		String shown = Draw.fit(client.font, value, w / 2);
+		settingsLabel(g, client, x, y, h, label, "", w - client.font.width(shown) - 50);
+		Draw.text(g, client.font, shown, x + w - 14 - client.font.width(shown), y + (h - 8) / 2, SPOTIFY);
+		return y + h + 2;
 	}
 
 	@Override
 	public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
+		event = UiScale.event(event, uiFactor);
 		if (!WavePlayerClient.CONFIG.hasToken()) {
 			clickHits(event.x(), event.y());
 			return true;
@@ -1694,6 +1940,7 @@ public final class SpotifyAppScreen extends Screen {
 
 	@Override
 	public boolean mouseDragged(MouseButtonEvent event, double dragX, double dragY) {
+		event = UiScale.event(event, uiFactor);
 		if (draggingVolume) {
 			dragVolume = volumeFrom(event.x());
 			WavePlayerClient.PLAYER.setVolume(dragVolume);
@@ -1704,6 +1951,7 @@ public final class SpotifyAppScreen extends Screen {
 
 	@Override
 	public boolean mouseReleased(MouseButtonEvent event) {
+		event = UiScale.event(event, uiFactor);
 		if (draggingVolume) {
 			draggingVolume = false;
 			if (dragVolume >= 0) WavePlayerClient.PLAYER.setVolume(dragVolume);
@@ -1720,6 +1968,8 @@ public final class SpotifyAppScreen extends Screen {
 
 	@Override
 	public boolean mouseScrolled(double mouseX, double mouseY, double horizontalAmount, double verticalAmount) {
+		mouseX /= uiFactor;
+		mouseY /= uiFactor;
 		if (sidebarW > 0 && inside(mouseX, mouseY, sidebarX, sidebarListTop, sidebarW, sidebarListBottom - sidebarListTop)) {
 			sidebarScroll = (int) Mth.clamp(sidebarScroll - verticalAmount * 32, 0, sidebarMaxScroll);
 			return true;
@@ -1850,7 +2100,8 @@ public final class SpotifyAppScreen extends Screen {
 		LIBRARY,
 		COLLECTION,
 		ARTIST,
-		SEARCH
+		SEARCH,
+		SETTINGS
 	}
 
 	private record Nav(Page page, int scroll, LibraryItem source) {

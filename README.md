@@ -16,6 +16,7 @@ Wave Player uses the official Spotify Web API and Spotify Connect. It does not u
 - In-app search with a top result, songs, artists, albums, playlists, podcasts and episodes.
 - Artist pages: popular tracks, albums, singles/EPs, compilations and follow/unfollow.
 - Spotify-style sidebar with your playlists, followed artists and saved albums.
+- Settings page in the app, including an interface size independent from Minecraft's GUI scale.
 - Podcast support through `/me/shows` and `/me/episodes`.
 - Fully customizable in-game mini player:
   - 9 anchors, drag-to-move, corner resize and keyboard nudging.

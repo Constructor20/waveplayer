@@ -22,6 +22,9 @@ import java.util.List;
 public final class DevicePickerScreen extends Screen {
 	private final Screen parent;
 	private final List<Hit> hits = new ArrayList<>();
+	private float uiFactor = 1f;
+	private int uiWidth;
+	private int uiHeight;
 	private int scroll;
 	private int maxScroll;
 	private int listX;
@@ -52,13 +55,21 @@ public final class DevicePickerScreen extends Screen {
 
 	@Override
 	public void extractRenderState(GuiGraphicsExtractor g, int mouseX, int mouseY, float delta) {
+		uiFactor = UiScale.factor();
+		g.pose().pushMatrix();
+		g.pose().scale(uiFactor, uiFactor);
+		uiWidth = Math.round(g.guiWidth() / uiFactor);
+		uiHeight = Math.round(g.guiHeight() / uiFactor);
+		extractScaled(g, (int) (mouseX / uiFactor), (int) (mouseY / uiFactor), delta, uiWidth, uiHeight);
+		g.pose().popMatrix();
+	}
+
+	private void extractScaled(GuiGraphicsExtractor g, int mouseX, int mouseY, float delta, int width, int height) {
 		Minecraft client = Minecraft.getInstance();
 		PlayerService player = WavePlayerClient.PLAYER;
 		Playback playback = player.playback();
 		ArtCache.Art art = WavePlayerClient.ART.get(playback.track().artUrl());
 		Palette palette = art == null ? Palette.FALLBACK : art.palette();
-		int width = g.guiWidth();
-		int height = g.guiHeight();
 
 		Draw.albumBackground(g, palette, width, height,
 				WavePlayerClient.CONFIG.animateBackground, WavePlayerClient.CONFIG.reducedMotion);
@@ -179,12 +190,15 @@ public final class DevicePickerScreen extends Screen {
 
 	@Override
 	public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
+		event = UiScale.event(event, uiFactor);
 		clickHits(event.x(), event.y());
 		return true;
 	}
 
 	@Override
 	public boolean mouseScrolled(double mouseX, double mouseY, double horizontalAmount, double verticalAmount) {
+		mouseX /= uiFactor;
+		mouseY /= uiFactor;
 		if (inside(mouseX, mouseY, listX, listTop, listWidth, listBottom - listTop)) {
 			scroll = Mth.clamp(scroll - (int) Math.round(verticalAmount * 42), 0, maxScroll);
 			return true;
